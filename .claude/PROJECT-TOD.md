@@ -1,6 +1,6 @@
 # Project Global TOD — PaperClip
 
-**Main HEAD**: 5264988da · **Branch**: upgrade/upstream-sync · **Updated**: 2026-11-28 17:55
+**Main HEAD**: 5264988da · **Branch**: upgrade/upstream-sync · **Updated**: 2026-11-28 18:30
 
 ## ✅ Done (ultimi 30, evidence-gated)
 
@@ -15,6 +15,7 @@
 - VPS-F1 (nessun commit, 2026-11-28): VPS rinominata pk-n8n, Tailscale 100.68.218.73; `ssh -o PasswordAuthentication=no -o PubkeyAuthentication=no root@77.216.142.10` → Connection timed out; `ufw status` = active (tailscale0, 41641/udp, 80, 443); sshd -T: permitrootlogin no, passwordauthentication no, allowusers mrxxx; fail2ban sshd attivo; xrdp solo 127.0.0.1:3389, sesman «Session started successfully for user mrxxx»; password root e mrxxx ruotate su Vaultwarden + secret `pk-n8n`; icona ~/Scrivania/PK-n8n-RDP.desktop → ~/.local/bin/pk-n8n-rdp
 - SECRET-SET-MASK (`77af975` ~/.claude): mask() mostra solo la lunghezza; test_secret e test_vw_backend passati
 - FILE-CHIARO (nessun commit, 2026-11-28): 14 .env importati in 14 namespace `secret` (313 chiavi, 0 diverse), poi svuotati (solo nomi + intestazione namespace, 0 valori rimasti); backup vault-20261128-1745.enc; Vaultwarden sincronizzato (16 creati, 1 aggiornato, hash OK). TLS: 6 cartelle letsencrypt-config/le-config cancellate da .migrato-KRE-1972 e tmp-kre10701 dopo verifica che 6 privkey + 6 chiavi account ACME sono su Vaultwarden
+- N8N-F1 (`bbc7dcf` PragmaKreative/automazioni-n8n, 2026-11-28): stack n8n 2.49.8 su pk-n8n; https://n8n.pragmakreative.com/webhook/test → {"ok":true} anche dopo reboot; resto 404; editor solo tailnet; backup VPS 02:30 + pull leobox 03:30, ripristino provato (180 tabelle)
 
 ## 🔄 In Progress (max 5)
 
