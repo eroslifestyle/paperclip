@@ -1,6 +1,6 @@
 # Project Global TOD — PaperClip
 
-**Main HEAD**: c113e6f3b · **Branch**: upgrade/upstream-sync · **Updated**: 2026-11-28 21:40
+**Main HEAD**: e02187dab · **Branch**: upgrade/upstream-sync · **Updated**: 2026-11-28 21:40
 
 ## ✅ Done (ultimi 30, evidence-gated)
 
@@ -19,15 +19,13 @@
 - SE-FIX (`0ff7237` PragmaKreative/social-engine, 2026-11-28): controllo piano in social_engine/core/piano.py (niente import da percorso leobox, fail-closed, cache per ciclo), regole QC Bluesky; test sviluppo/social-engine/tests 1397 passed 37 skipped 0 failed; prova a secco connettori reali senza rete 11/11 OK (sviluppo/social-engine/scripts/prova_secco_piattaforme.py); controllo reale sul gestionale: keyok/nipec OK, collaudo-supporto rifiutato
 - N8N-F2 (`78103243`+`9ab5ca7f` gestionale su feat/pragma-soc6, KRE-13354 done; `39dd3cc`+`557bcfd` automazioni-n8n, 2026-11-28): portale binario-eventi?cursore (chiave n8n separata, senza cursore identico byte per byte), n8n-azioni.php (binario_avanza/pubblicazione_esito, idempotenza+audit), 048 trigger contenuti_eventi sui 10 DB keyoshwu_*; ponti leobox stato GPU :8796 e Paperclip :3443 solo da pk-n8n (nftables); n8n: credenziale portale + sotto-workflow crea-ticket (idempotencyKey nativo). Verifica da pk-n8n: 409 transizione, replay, 422, 401
 
+- PAPERCLIP-RIAVVIO (nessun commit di codice, 2026-11-28): `systemctl --user restart paperclipai.service` alle 20:35 UTC su decisione di Eros (4 esecuzioni attive: 3 WebDeveloper concluse succeeded, 1 AutomationEngineer cancelled «ACP agent disconnected», ticket KRE-13398 resta in_progress e assegnato); health locale ok processStartedAt 20:36:00Z; da pk-n8n `curl -H 'Host: 100.71.178.53:3443' http://100.71.178.53:3443/api/health` → 200 (prima 403), con Host 127.0.0.1:3100 → 200
+
 ## 🔄 In Progress (max 5)
 
 - None
 
 ## ⬜ Backlog (in ordine di priorità)
-
-0. PAPERCLIP-RIAVVIO (P1) riavviare Paperclip ad agenti fermi: rende attivo "100.71.178.53" in server.allowedHostnames (backup config.json.prima-n8n-f2). Fino ad allora n8n usa Host 127.0.0.1:3100.
-   - Comando: ssh pk-n8n "curl -s -m 10 -o /dev/null -w '%{http_code}\n' -H 'Host: 100.71.178.53:3443' http://100.71.178.53:3443/api/health"
-   - Done when: risponde 200 (il 28/11 21:30 risponde 403; con Host 127.0.0.1:3100 già 200).
 
 1. APP-STATO (P1) rileggere dai pannelli lo stato delle app Meta e TikTok (report del 22/11 superato), con browser in modalità ghost e login di Eros.
    - Comando: ls /mnt/nvme2/projects/Progetti/PragmaKreative/marketing/libreria/api-social/
