@@ -1,6 +1,6 @@
 # Project Global TOD — PaperClip
 
-**Main HEAD**: 5264988da · **Branch**: upgrade/upstream-sync · **Updated**: 2026-11-28 18:30
+**Main HEAD**: c113e6f3b · **Branch**: upgrade/upstream-sync · **Updated**: 2026-11-28 21:40
 
 ## ✅ Done (ultimi 30, evidence-gated)
 
@@ -25,6 +25,10 @@
 
 ## ⬜ Backlog (in ordine di priorità)
 
+0. PAPERCLIP-RIAVVIO (P1) riavviare Paperclip ad agenti fermi: rende attivo "100.71.178.53" in server.allowedHostnames (backup config.json.prima-n8n-f2). Fino ad allora n8n usa Host 127.0.0.1:3100.
+   - Comando: ssh pk-n8n "curl -s -m 10 -o /dev/null -w '%{http_code}\n' -H 'Host: 100.71.178.53:3443' http://100.71.178.53:3443/api/health"
+   - Done when: risponde 200 (il 28/11 21:30 risponde 403; con Host 127.0.0.1:3100 già 200).
+
 1. APP-STATO (P1) rileggere dai pannelli lo stato delle app Meta e TikTok (report del 22/11 superato), con browser in modalità ghost e login di Eros.
    - Comando: ls /mnt/nvme2/projects/Progetti/PragmaKreative/marketing/libreria/api-social/
    - Done when: stato aggiornato scritto in PragmaKreative/marketing/libreria/api-social/.
@@ -46,6 +50,13 @@
 
 5. COINEMPIRE-AVVIO (P2, alla riaccensione) coinempire-prod.service + docker-compose.prod.yml leggono env_file svuotati: prima di riaccendere, ExecStartPre con `secret file` per coinempire-docker/backend-prod/web-prod e env_file puntati al tmpfs.
    - Done when: `systemctl start coinempire-prod` parte con i valori da `secret`.
+
+6. N8N-F3 (P1) pubblicazione via social-engine pilotata da n8n: prima decidere con Eros dove gira il social-engine come servizio; poi credenziali social-engine e Telegram in n8n. Include: copia su Vaultwarden di pk-n8n.N8N_PORTALE_API_KEY (dopo VAULT-ADD), verifica di un cambio di stato reale letto via cursore.
+   - Comando: grep -n -A40 'ESITO F2' /home/mrxxx/.claude/plans/twinkly-greeting-shell.md
+   - Done when: decisione registrata nel piano e piano F3 approvato da Eros.
+
+7. PORTALE-PK-PULIZIA (P3) due tabelle vuote (contenuti_eventi, n8n_azioni) restano in pk_gestionale, pk_portale_keyok, pk_portale_gaia dopo la 048 applicata per errore; le elimina Eros (l'hook blocca l'agente).
+   - Done when: tabelle assenti dai 3 DB pk_*.
 
 ## 🚫 Deferred / Blocked / Waived
 
