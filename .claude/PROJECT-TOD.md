@@ -1,6 +1,6 @@
 # Project Global TOD — PaperClip
 
-**Main HEAD**: e02187dab · **Branch**: upgrade/upstream-sync · **Updated**: 2026-11-28 21:40
+**Main HEAD**: 90f39eb0a · **Branch**: upgrade/upstream-sync · **Updated**: 2026-11-29 06:45
 
 ## ✅ Done (ultimi 30, evidence-gated)
 
@@ -20,6 +20,10 @@
 - N8N-F2 (`78103243`+`9ab5ca7f` gestionale su feat/pragma-soc6, KRE-13354 done; `39dd3cc`+`557bcfd` automazioni-n8n, 2026-11-28): portale binario-eventi?cursore (chiave n8n separata, senza cursore identico byte per byte), n8n-azioni.php (binario_avanza/pubblicazione_esito, idempotenza+audit), 048 trigger contenuti_eventi sui 10 DB keyoshwu_*; ponti leobox stato GPU :8796 e Paperclip :3443 solo da pk-n8n (nftables); n8n: credenziale portale + sotto-workflow crea-ticket (idempotencyKey nativo). Verifica da pk-n8n: 409 transizione, replay, 422, 401
 
 - PAPERCLIP-RIAVVIO (nessun commit di codice, 2026-11-28): `systemctl --user restart paperclipai.service` alle 20:35 UTC su decisione di Eros (4 esecuzioni attive: 3 WebDeveloper concluse succeeded, 1 AutomationEngineer cancelled «ACP agent disconnected», ticket KRE-13398 resta in_progress e assegnato); health locale ok processStartedAt 20:36:00Z; da pk-n8n `curl -H 'Host: 100.71.178.53:3443' http://100.71.178.53:3443/api/health` → 200 (prima 403), con Host 127.0.0.1:3100 → 200
+- CSBRIDGE-SYNC (`5447dcd` CS_Bridge_360, pubblicato, 2026-11-29): `csbridge_cp_pg` ricreato da /mnt/nvme2/projects/Progetti/CS_Bridge_360/control-plane (label working_dir su nvme2), porta `127.0.0.1:5433` (da IP LAN 192.168.1.230 chiusa), stesso volume `control-plane_csbridge_pg` (61 tabelle e 5 DB prima e dopo), restart always nel compose. La password scritta nel compose è stata ruotata: ruolo csbridge su `secret csbridge-control-plane.CSBRIDGE_DEV_PG_PASSWORD`; nuova OK, vecchia rifiutata. Avvio: `secret run csbridge-control-plane -- docker compose up -d`
+- VAULT-ADD (`79b064a` ~/.claude, solo locale: nessun remote, 2026-11-29): `bw encode` sostituito con `base64 -w0`, un solo sblocco; `printf x | vault-add prova-vault-add claude` → salvata senza chiedere password, valore letto = x, voce eliminata. pk-n8n.N8N_PORTALE_API_KEY e csbridge-control-plane.CSBRIDGE_DEV_PG_PASSWORD su Vaultwarden via `secret-vw-export.py` (creati 2, aggiornati 7, invariati 174; verifica hash OK su 184 namespace / 1219 chiavi)
+- VW-PULIZIA (nessun commit, 2026-11-29): raccolta «Credenziali Claude» TENUTA (destinazione di vault-add). I due export in chiaro cifrati AES-256-CBC PBKDF2 600000 con `vault-backup.PASSPHRASE` in /mnt/backup/backup/secrets/vaultwarden-export-*.json.enc, decifratura = sha256 originale, poi `shred -u` degli originali (0 export in ~/.secrets). Backup TPM nuovo vault-20261129-0619.enc
+- APP-STATO (nessun commit: cartella non in git, 2026-11-29): `PragmaKreative/marketing/libreria/api-social/report-app-meta-tiktok-20261129.md` + 7 prove `prove/app-stato-*-20261129.png`. Publisher: review del 06/11 chiusa il 22/11, 13 approvati, rifiutati Human Agent e pages_manage_engagement (solo screencast); invio ads del 27/11 in analisi. Omnia: invio del 19/11 approvato. TikTok PK: Live, Direct Post ancora Under review; KeyOk Social rifiutata il 18/10. Ghost chiuso, copia profilo cancellata
 
 ## 🔄 In Progress (max 5)
 
@@ -27,33 +31,18 @@
 
 ## ⬜ Backlog (in ordine di priorità)
 
-1. APP-STATO (P1) rileggere dai pannelli lo stato delle app Meta e TikTok (report del 22/11 superato), con browser in modalità ghost e login di Eros.
-   - Comando: ls /mnt/nvme2/projects/Progetti/PragmaKreative/marketing/libreria/api-social/
-   - Done when: stato aggiornato scritto in PragmaKreative/marketing/libreria/api-social/.
-   - Riferimento: /home/mrxxx/.claude/plans/twinkly-greeting-shell.md
+1. SE-DRIFT (P1) il 28/11 20:21-20:22 un'altra sessione ha cambiato sul server pk-db tre file del social-engine (`connectors/instagram_accounts.py`, `connectors/instagram.py`, `core/api/social_accounts.py`, collegamento OAuth Instagram) che non sono in nessun ramo git. Riportarli nel repo, poi deploy di SE-FIX (`0ff7237`, oggi NON installato: versione `XT4-25c0343-202611281728`).
+   - Comando: for f in social_engine/connectors/instagram_accounts.py social_engine/connectors/instagram.py social_engine/core/api/social_accounts.py; do ssh pk-db sha256sum /opt/social-engine/$f; sha256sum $f; done  (dal repo social-engine)
+   - Done when: hash server = hash di un commit git; `ssh pk-db test -f /opt/social-engine/social_engine/core/piano.py` ok; `/health` 200.
 
-2. VW-PULIZIA (P2) decidere con Eros se eliminare la raccolta vuota «Credenziali Claude» e i backup ~/.secrets/vaultwarden-export-20261128.json e ~/.secrets/vaultwarden-export-2026-11-28-pre-pulizia.json dopo la verifica.
-   - Comando: ls -la /home/mrxxx/.secrets/ | grep vaultwarden-export
-   - Done when: decisione registrata ed eseguita.
-   - Riferimento: /home/mrxxx/.claude/plans/twinkly-greeting-shell.md
+2. N8N-F3 (P1) pubblicazione via social-engine pilotata da n8n. Il social-engine gira già su pk-db (`pkse-api` + `pkse-worker`, `PKSE_DRY_RUN=1`): proposta registrata nel piano (resta su pk-db, n8n lo chiama via https://social.pragmakreative.com con Bearer e chiave admin dedicata in `secret pk-n8n`). Attende l'ok di Eros e SE-DRIFT.
+   - Comando: grep -n -A3 'Decisione proposta per F3' /home/mrxxx/.claude/plans/twinkly-greeting-shell.md
+   - Done when: piano F3 approvato da Eros.
 
-3. VAULT-ADD (P2) riparare ~/.local/bin/vault-add (sblocco unico invece di due paralleli).
-   - Comando: sed -n 1,80p /home/mrxxx/.local/bin/vault
-   - Done when: `printf 'x' | vault-add prova-vault-add claude` crea la voce senza chiedere la password, poi si elimina la voce di prova.
-   - Riferimento: /home/mrxxx/.claude/plans/twinkly-greeting-shell.md
-
-4. CSBRIDGE-SYNC (P1) il container `csbridge_cp_pg` (postgres:16, restart=always) gira dalla copia di CS_Bridge_360/control-plane nella cartella sincronizzata sotto /mnt/backup e pubblica 5433 su 0.0.0.0: servizio sotto /mnt/backup (vietato) e .env in chiaro in quella cartella (intoccabile). Serve decisione di Eros: spostarlo in /mnt/nvme2/projects/Progetti/CS_Bridge_360 con `secret file csbridge-control-plane`, porta su 127.0.0.1.
-   - Comando: docker inspect csbridge_cp_pg --format '{{.Config.Labels}}'
-   - Done when: container avviato da nvme2, porta legata a 127.0.0.1, nessun .env letto da /mnt/backup.
-
-5. COINEMPIRE-AVVIO (P2, alla riaccensione) coinempire-prod.service + docker-compose.prod.yml leggono env_file svuotati: prima di riaccendere, ExecStartPre con `secret file` per coinempire-docker/backend-prod/web-prod e env_file puntati al tmpfs.
+3. COINEMPIRE-AVVIO (P2, alla riaccensione) coinempire-prod.service + docker-compose.prod.yml leggono env_file svuotati: prima di riaccendere, ExecStartPre con `secret file` per coinempire-docker/backend-prod/web-prod e env_file puntati al tmpfs.
    - Done when: `systemctl start coinempire-prod` parte con i valori da `secret`.
 
-6. N8N-F3 (P1) pubblicazione via social-engine pilotata da n8n: prima decidere con Eros dove gira il social-engine come servizio; poi credenziali social-engine e Telegram in n8n. Include: copia su Vaultwarden di pk-n8n.N8N_PORTALE_API_KEY (dopo VAULT-ADD), verifica di un cambio di stato reale letto via cursore.
-   - Comando: grep -n -A40 'ESITO F2' /home/mrxxx/.claude/plans/twinkly-greeting-shell.md
-   - Done when: decisione registrata nel piano e piano F3 approvato da Eros.
-
-7. PORTALE-PK-PULIZIA (P3) due tabelle vuote (contenuti_eventi, n8n_azioni) restano in pk_gestionale, pk_portale_keyok, pk_portale_gaia dopo la 048 applicata per errore; le elimina Eros (l'hook blocca l'agente).
+4. PORTALE-PK-PULIZIA (P3) due tabelle vuote (contenuti_eventi, n8n_azioni) restano in pk_gestionale, pk_portale_keyok, pk_portale_gaia dopo la 048 applicata per errore; le elimina Eros (l'hook blocca l'agente).
    - Done when: tabelle assenti dai 3 DB pk_*.
 
 ## 🚫 Deferred / Blocked / Waived
