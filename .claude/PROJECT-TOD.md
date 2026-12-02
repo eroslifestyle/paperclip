@@ -1,9 +1,14 @@
 # Project Global TOD — PaperClip
 
-**Main HEAD**: 90f39eb0a · **Branch**: upgrade/upstream-sync · **Updated**: 2026-11-29 06:45
+**Main HEAD**: 9f29859ec · **Branch**: upgrade/upstream-sync · **Updated**: 2026-12-02 22:25
 
 ## ✅ Done (ultimi 30, evidence-gated)
 
+- ALWAYS-ON-DEBOUNCE (`d40c2abb2`, 2026-12-02): patch debounce risvegli 90 s applicata, Paperclip riavviato 20:39:06, `--check` = applicata
+- ALWAYS-ON-MEMORIA (`c0e7ca8d3`, 2026-12-02): memoria standard 89/89 agenti
+- ALWAYS-ON-SOGNO (`9f29859ec`, 2026-12-02): sogno-memoria + timer pk-sogno-memoria 03:30
+- ALWAYS-ON-USCITA (nessun commit, PragmaKreative non versionato, 2026-12-02): coda notifiche + riepilogo 13:00/19:00
+- ALWAYS-ON-IRREVERSIBILI (`b0fe108` ~/.claude, solo locale, 2026-12-02): hook conferma azioni irreversibili
 - KRE-8247 (`e764fbcea`, 2026-11-23)
 - G29 (`acfdc51`, 2026-11-28)
 - ACCOUNT-EROS (nessun commit, backup ~/.paperclip/backup-account-giorgio-20261128)
@@ -31,18 +36,34 @@
 
 ## ⬜ Backlog (in ordine di priorità)
 
-1. SE-DRIFT (P1) il 28/11 20:21-20:22 un'altra sessione ha cambiato sul server pk-db tre file del social-engine (`connectors/instagram_accounts.py`, `connectors/instagram.py`, `core/api/social_accounts.py`, collegamento OAuth Instagram) che non sono in nessun ramo git. Riportarli nel repo, poi deploy di SE-FIX (`0ff7237`, oggi NON installato: versione `XT4-25c0343-202611281728`).
+1. DEBOUNCE-VERIFICA (P1, dal 2026-12-03 20:40): confronto run 24h dopo la patch con 1.447 / 706 Boss.
+   - Comando: cd /mnt/nvme2/projects/Progetti/PaperClip && secret run paperclip-db -- python3 /tmp/pcq.py "select count(*) from heartbeat_runs where created_at > now() - interval '24 hours'"
+   - Done when: numeri totali e di Boss riportati a Eros con il confronto.
+
+2. SOGNO-VERIFICA (P2, 2026-12-03 mattina): controllo del primo giro notturno.
+   - Comando: tail -20 /home/mrxxx/.paperclip/logs/sogno-memoria.jsonl; systemctl --user status pk-sogno-memoria.service --no-pager
+   - Done when: log del 03/12 presente senza errori.
+
+3. IRREVERSIBILI-REVISIONE (P2, dopo qualche giorno): leggere il log e decidere con Eros se gli invii ai clienti passano a blocca.
+   - Comando: tail -50 /home/mrxxx/.claude/logs/paperclip_azioni_irreversibili.jsonl
+   - Done when: decisione di Eros registrata nel config.
+
+4. CACHE-CLAUDEMD (P3, opzionale): spostare ~/.paperclip/CLAUDE.md nel prompt di sistema, solo se la quota resta stretta dopo DEBOUNCE-VERIFICA.
+   - Comando: wc -c /home/mrxxx/.paperclip/CLAUDE.md
+   - Done when: decisione di Eros dopo DEBOUNCE-VERIFICA.
+
+5. SE-DRIFT (P1) il 28/11 20:21-20:22 un'altra sessione ha cambiato sul server pk-db tre file del social-engine (`connectors/instagram_accounts.py`, `connectors/instagram.py`, `core/api/social_accounts.py`, collegamento OAuth Instagram) che non sono in nessun ramo git. Riportarli nel repo, poi deploy di SE-FIX (`0ff7237`, oggi NON installato: versione `XT4-25c0343-202611281728`).
    - Comando: for f in social_engine/connectors/instagram_accounts.py social_engine/connectors/instagram.py social_engine/core/api/social_accounts.py; do ssh pk-db sha256sum /opt/social-engine/$f; sha256sum $f; done  (dal repo social-engine)
    - Done when: hash server = hash di un commit git; `ssh pk-db test -f /opt/social-engine/social_engine/core/piano.py` ok; `/health` 200.
 
-2. N8N-F3 (P1) pubblicazione via social-engine pilotata da n8n. Il social-engine gira già su pk-db (`pkse-api` + `pkse-worker`, `PKSE_DRY_RUN=1`): proposta registrata nel piano (resta su pk-db, n8n lo chiama via https://social.pragmakreative.com con Bearer e chiave admin dedicata in `secret pk-n8n`). Attende l'ok di Eros e SE-DRIFT.
+6. N8N-F3 (P1) pubblicazione via social-engine pilotata da n8n. Il social-engine gira già su pk-db (`pkse-api` + `pkse-worker`, `PKSE_DRY_RUN=1`): proposta registrata nel piano (resta su pk-db, n8n lo chiama via https://social.pragmakreative.com con Bearer e chiave admin dedicata in `secret pk-n8n`). Attende l'ok di Eros e SE-DRIFT.
    - Comando: grep -n -A3 'Decisione proposta per F3' /home/mrxxx/.claude/plans/twinkly-greeting-shell.md
    - Done when: piano F3 approvato da Eros.
 
-3. COINEMPIRE-AVVIO (P2, alla riaccensione) coinempire-prod.service + docker-compose.prod.yml leggono env_file svuotati: prima di riaccendere, ExecStartPre con `secret file` per coinempire-docker/backend-prod/web-prod e env_file puntati al tmpfs.
+7. COINEMPIRE-AVVIO (P2, alla riaccensione) coinempire-prod.service + docker-compose.prod.yml leggono env_file svuotati: prima di riaccendere, ExecStartPre con `secret file` per coinempire-docker/backend-prod/web-prod e env_file puntati al tmpfs.
    - Done when: `systemctl start coinempire-prod` parte con i valori da `secret`.
 
-4. PORTALE-PK-PULIZIA (P3) due tabelle vuote (contenuti_eventi, n8n_azioni) restano in pk_gestionale, pk_portale_keyok, pk_portale_gaia dopo la 048 applicata per errore; le elimina Eros (l'hook blocca l'agente).
+8. PORTALE-PK-PULIZIA (P3) due tabelle vuote (contenuti_eventi, n8n_azioni) restano in pk_gestionale, pk_portale_keyok, pk_portale_gaia dopo la 048 applicata per errore; le elimina Eros (l'hook blocca l'agente).
    - Done when: tabelle assenti dai 3 DB pk_*.
 
 ## 🚫 Deferred / Blocked / Waived
