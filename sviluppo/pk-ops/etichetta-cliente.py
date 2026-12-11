@@ -7,6 +7,7 @@ Usa solo stdlib. Esegui con: python3 -I etichetta-cliente.py [--dry-run]
 """
 import argparse
 import json
+import time
 import re
 import sys
 import urllib.request
@@ -17,7 +18,9 @@ STATUSES = ["blocked", "in_review"]
 LABEL_PREFIX = "cliente:"
 MAX_ANCESTOR_LEVELS = 6
 DESCRIPTION_CHARS = 600
-TIMEOUT_S = 15
+TIMEOUT_S = 45
+RETRIES = 5
+BACKOFF_S = (5, 15, 30, 60)  # copre un riavvio dell'API Paperclip (KRE-21450)
 TITLE_CUT = 70
 
 RULES = [
@@ -34,8 +37,14 @@ TITLE_ONLY_KEYS = {"pragmakreative"}
 
 def api_get(path):
     req = urllib.request.Request(API_BASE + path, headers={"Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    for tentativo in range(RETRIES):
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except OSError:
+            if tentativo == RETRIES - 1:
+                raise
+            time.sleep(BACKOFF_S[tentativo])
 
 
 def api_patch(path, payload):
