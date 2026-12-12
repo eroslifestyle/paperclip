@@ -209,11 +209,22 @@ function describeFailure(proc, parsed, timeoutSec) {
   return `${reason}${signalNote}`;
 }
 
+// Quota Gemini/Antigravity ("Individual quota reached ... Resets in 110h8m21s."): restituire
+// provider_quota attiva la pausa nativa di Paperclip fino al reset (12/12: 532 run fallite in loop).
+function parseQuotaReset(text, nowMs) {
+  const t = String(text ?? "");
+  if (!/quota reached|RESOURCE_EXHAUSTED/i.test(t)) return null;
+  const m = t.match(/Resets in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?/i);
+  const sec = m ? Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0) : 0;
+  return new Date(nowMs + (sec > 0 ? sec * 1000 : 3600_000) + 60_000).toISOString();
+}
+
 // Single result builder for success, failure and timeout paths.
 // Auth detection runs only when the run did not succeed.
 function buildRunResult({ proc, parsed, failureText, model, cwd, sessionUsedId, clearSession, timeoutSec }) {
   const success = isAgySuccess(parsed, proc);
   const authRequired = !success && isAgyAuthError(failureText);
+  const quotaRetryAt = !success && !authRequired ? parseQuotaReset(failureText, Date.now()) : null;
   const resolvedSessionId = parsed.sessionId ?? (clearSession ? null : sessionUsedId);
   return {
     exitCode: proc.exitCode,
@@ -226,7 +237,8 @@ function buildRunResult({ proc, parsed, failureText, model, cwd, sessionUsedId, 
     model,
     clearSession,
     errorMessage: success ? null : describeFailure(proc, parsed, timeoutSec),
-    errorCode: authRequired ? "agy_auth_required" : null,
+    errorCode: authRequired ? "agy_auth_required" : quotaRetryAt ? "provider_quota" : null,
+    ...(quotaRetryAt ? { errorFamily: "provider_quota", retryNotBefore: quotaRetryAt } : {}),
     sessionId: resolvedSessionId,
     sessionParams: resolvedSessionId ? { sessionId: resolvedSessionId, cwd } : null,
     sessionDisplayId: resolvedSessionId,
