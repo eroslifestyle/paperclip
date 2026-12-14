@@ -1,8 +1,12 @@
 # Project Global TOD — PaperClip
 
-**Main HEAD**: 9f29859ec · **Branch**: upgrade/upstream-sync · **Updated**: 2026-12-02 22:25
+**Main HEAD**: 9f29859ec · **Branch**: upgrade/upstream-sync · **Updated**: 2026-12-14 11:55
 
 ## ✅ Done (ultimi 30, evidence-gated)
+
+- SPRECHI-5-CORREZIONI (2026-12-14): attese cliente `3da09efad` + dispatcher `99e09aa`; blocchi una volta `32d8136` ~/.claude; breakpoint cache router `680a9e0`; Boss senza eco (AGENTS.md); risvegli lenti 5 min `3da09efad`. Paperclip riavviato 11:22:27 → progetti/PaperClip/sessioni/2026-12-14-sprechi-flusso-agenti-cinque-correzioni-misura.md
+- MISURA-SPRECHI (`cc38ad5be` + sentinella `9d71712` ~/.claude, 2026-12-14): misura giornaliera 07:20 prima/dopo, `--prova` exit 0, report OK a 390/1280 px
+- HYPERRESEARCH-RIMOSSO (nessun commit: file mai versionati, 2026-12-14): archivio `.claude/archivio-hyperresearch-20261214.tar.gz`
 
 - ALWAYS-ON-DEBOUNCE (`d40c2abb2`, 2026-12-02): patch debounce risvegli 90 s applicata, Paperclip riavviato 20:39:06, `--check` = applicata
 - ALWAYS-ON-MEMORIA (`c0e7ca8d3`, 2026-12-02): memoria standard 89/89 agenti
@@ -35,6 +39,9 @@
 - None
 
 ## ⬜ Backlog (in ordine di priorità)
+
+- MISURA-SPRECHI-VERIFICA (P1, dal 2026-12-15 07:20): leggere `~/.local/share/pk-misura-sprechi/ultima.json` e il report; correggere partendo dai colpevoli delle categorie peggiorate. Done when: 3 giorni di misura senza peggioramenti o correzioni mirate fatte.
+- MCP-PROJECT-TOOLS-500 (P2): `POST /api/mcp/project-tools` risponde 500 a ogni avvio agente (1.503 volte la mattina del 14/12).
 
 1. DEBOUNCE-VERIFICA (P1, dal 2026-12-03 20:40): confronto run 24h dopo la patch con 1.447 / 706 Boss.
    - Comando: cd /mnt/nvme2/projects/Progetti/PaperClip && secret run paperclip-db -- python3 /tmp/pcq.py "select count(*) from heartbeat_runs where created_at > now() - interval '24 hours'"
