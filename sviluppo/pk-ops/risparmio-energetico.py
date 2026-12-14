@@ -32,7 +32,7 @@ USAGE_BETA = "oauth-2025-04-20"
 USAGE_USER_AGENT = "claude-code/2.1"
 
 PAPERCLIP_API = "http://127.0.0.1:3100"
-PAPERCLIP_TIMEOUT_S = 20
+PAPERCLIP_TIMEOUT_S = 60
 
 PSQL_BIN = "/opt/metasploit-framework/embedded/bin/psql"
 DB_HOST = "127.0.0.1"
@@ -278,6 +278,10 @@ def agisci_su_agente(id_agente: str, verbo: str, prova: bool) -> bool:
 def agisci_su_lista(ids: list[str], verbo: str, prova: bool) -> tuple[list[str], int]:
     """Applica il verbo a ogni id; restituisce riusciti e numero di errori."""
     riusciti = [id_agente for id_agente in ids if agisci_su_agente(id_agente, verbo, prova)]
+    falliti = [id_agente for id_agente in ids if id_agente not in riusciti]
+    if verbo == "pause" and falliti and not prova:  # timeout API ma pausa avvenuta: va comunque ripresa al reset
+        stati = carica_agenti()
+        riusciti += [i for i in falliti if stati.get(i, {}).get("status") == STATO_STATUS_PAUSED]
     return riusciti, len(ids) - len(riusciti)
 
 
