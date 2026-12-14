@@ -345,23 +345,16 @@ def fmt_var(base, dopo):
 
 
 def testo_telegram(ultima):
-    fin = ultima["finestra"]
+    """Max 6 righe (regola KRE-3550 di notifica-fondatore): una riga di sintesi, il dettaglio sta nel report."""
     base, dopo = ultima["base"], ultima["dopo"]
-    peg = {p["categoria"] for p in ultima["peggioramenti"]}
-    righe = ["[Misura sprechi Paperclip]",
-             f"Finestra dopo: {fin['da']} → {fin['a']} ({fin['ore']} h)",
-             f"Base: {base['finestra']['da']} → {base['finestra']['a']}"]
-    for nome in CATEGORIE_QUOTA:
-        bq = base["categorie"][nome]["quota"]
-        dq = dopo["categorie"][nome]["quota"]
-        marcatore = " 🔴" if nome in peg else ""
-        righe.append(f"{nome}: {pct(bq)} → {pct(dq)} ({fmt_var(bq, dq)}){marcatore}")
+    peg = [p["categoria"] for p in ultima["peggioramenti"]]
     be, de = base["eq_per_run"], dopo["eq_per_run"]
-    marcatore = " 🔴" if "eq_per_run" in peg else ""
-    righe.append(f"token per run: {be:,.0f} → {de:,.0f} ({fmt_var(be, de)}){marcatore}")
-    righe.append("Serve da te: guardare i punti 🔴" if peg else "Serve da te: niente")
-    righe.append(f"Report: {REPORT_HTML}")
-    return "\n".join(righe)
+    stato = ("🔴 peggiorate: " + ", ".join(peg)) if peg else "nessuna categoria peggiorata"
+    sintesi = (f"Ultime {ultima['finestra']['ore']} h: token per run {be / 1e3:.0f}K → {de / 1e3:.0f}K "
+               f"({fmt_var(be, de)}), {stato}. KRE-23720")
+    return "\n".join(["[Organizzazione · Misura sprechi Paperclip]", "", sintesi, "",
+                      f"Report: {REPORT_HTML}",
+                      "Serve da te: guardare i punti 🔴" if peg else "Serve da te: niente"])
 
 
 def avvisa(testo, prova):
@@ -371,7 +364,7 @@ def avvisa(testo, prova):
     subprocess.run(
         [TELEGRAM_SECRET, "run", TELEGRAM_DISPATCHER, "--", "env",
          f"TELEGRAM_CHAT_ID={TELEGRAM_CHAT_ID}", f"TELEGRAM_THREAD_ID={TELEGRAM_THREAD_ID}",
-         "python3", "-I", TELEGRAM_SCRIPT, "--testo", testo, "--testo-semplice"],
+         "python3", "-I", TELEGRAM_SCRIPT, "--ticket", "KRE-23720", "--testo", testo, "--testo-semplice"],
         env={**os.environ, "HOME": "/home/mrxxx"}, capture_output=True,
         timeout=TELEGRAM_TIMEOUT_S, check=True)
 
