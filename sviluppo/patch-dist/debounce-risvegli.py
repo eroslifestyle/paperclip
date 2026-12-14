@@ -21,12 +21,15 @@ ANCHOR = r"""                .where(and(eq(heartbeatRuns.agentId, agentId), eq(h
 
 BLOCK = r"""            // pk-debounce-risvegli:inizio — run automatici di agenti/sistema aspettano PK_WAKE_DEBOUNCE_MS: i risvegli dello stesso ticket si uniscono al run in coda
             const pkDebounceMs = Number(process.env.PK_WAKE_DEBOUNCE_MS ?? 90000);
+            // 14/12/2026 audit token: i risvegli «lenti» (blocchi risolti, figli completati, riparazioni) aspettano di più, così più eventi diventano un run
+            const pkLentoMs = Number(process.env.PK_WAKE_DEBOUNCE_LENTO_MS ?? 300000);
+            const pkLenti = new Set(["issue_blockers_resolved", "issue_children_completed", "issue_disposition_repair"]);
             if (pkDebounceMs > 0) {
                 const pkNow = Date.now();
-                const pkYoung = queuedRuns.filter((run) => !run.startedAt && !run.retryOfRunId && run.invocationSource === "automation" && run.wakeupRequestId && pkNow - new Date(run.createdAt).getTime() < pkDebounceMs);
+                const pkYoung = queuedRuns.filter((run) => !run.startedAt && !run.retryOfRunId && run.invocationSource === "automation" && run.wakeupRequestId && pkNow - new Date(run.createdAt).getTime() < Math.max(pkDebounceMs, pkLentoMs));
                 if (pkYoung.length > 0) {
-                    const pkUserWakeIds = new Set((await db.select({ id: agentWakeupRequests.id }).from(agentWakeupRequests).where(and(inArray(agentWakeupRequests.id, pkYoung.map((run) => run.wakeupRequestId)), eq(agentWakeupRequests.requestedByActorType, "user")))).map((row) => row.id));
-                    const pkHold = new Set(pkYoung.filter((run) => !pkUserWakeIds.has(run.wakeupRequestId)).map((run) => run.id));
+                    const pkWakes = new Map((await db.select({ id: agentWakeupRequests.id, actor: agentWakeupRequests.requestedByActorType, reason: agentWakeupRequests.reason }).from(agentWakeupRequests).where(inArray(agentWakeupRequests.id, pkYoung.map((run) => run.wakeupRequestId)))).map((row) => [row.id, row]));
+                    const pkHold = new Set(pkYoung.filter((run) => { const pkWake = pkWakes.get(run.wakeupRequestId); if (pkWake?.actor === "user") return false; return pkNow - new Date(run.createdAt).getTime() < (pkLenti.has(pkWake?.reason) ? pkLentoMs : pkDebounceMs); }).map((run) => run.id));
                     for (let pkIndex = queuedRuns.length - 1; pkIndex >= 0; pkIndex--) {
                         if (pkHold.has(queuedRuns[pkIndex].id))
                             queuedRuns.splice(pkIndex, 1);
