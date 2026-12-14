@@ -72,7 +72,7 @@ TELEGRAM_CHAT_ID = "-1004324164275"
 TELEGRAM_THREAD_ID = "8564"
 TELEGRAM_TIMEOUT_S = 120
 TICKET_ID = "KRE-23720"
-NOME_AGENTE_VITALE = "Boss"
+NOMI_AGENTI_VITALI = ("Boss", "Gina", "Segreteria", "SegreteriaExec")  # Gina = segretaria personale di Eros (Eros 14/12)
 FUSO_ITALIA = "Europe/Rome"
 
 STATO_DIR = os.path.expanduser("~/.local/share/pk-risparmio-energetico")
@@ -181,7 +181,7 @@ def calcola_vitali(agenti: dict, urgenti: set[str]) -> set[str]:
     """Agenti che non vanno mai messi in pausa."""
     boss = {
         id_agente for id_agente, dati in agenti.items()
-        if dati["name"] == NOME_AGENTE_VITALE
+        if dati["name"] in NOMI_AGENTI_VITALI
     }
     return boss | carica_agenti_telegram() | urgenti
 
