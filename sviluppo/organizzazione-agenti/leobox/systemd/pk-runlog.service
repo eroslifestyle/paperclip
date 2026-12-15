@@ -1,0 +1,11 @@
+[Unit]
+Description=Copia run agenti Paperclip su pk_agenti.run_log (pk-db)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /mnt/nvme2/projects/Progetti/PaperClip/sviluppo/organizzazione-agenti/leobox/pk-runlog.py
+Nice=10
+CPUQuota=20%
+MemoryMax=256M
+TimeoutStartSec=4min

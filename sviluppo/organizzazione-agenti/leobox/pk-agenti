@@ -19,7 +19,18 @@ from zoneinfo import ZoneInfo
 
 MYSQL_BIN = "/usr/bin/mysql"
 DB_HOST = "100.111.95.65"
-DB_USER = "leobox_agenti_w"
+DB_USER = os.environ.get("PK_AGENTI_UTENTE", "leobox_agenti_w")
+SEGRETO_PASS_DEFAULT = "pk-agenti.PASS_LEOBOX"
+STATI_CODA_ADD = ("in_coda", "inviato", "errore")
+ESITI_CODA = ("ok", "errore")
+TENTATIVI_MAX = 5
+LIMITE_PRENDI_MAX = 500
+LIMITE_PRENDI_DEFAULT = 200
+PRIORITA_CODA = ("normale", "urgente")
+MESSAGE_ID_MAX = 1 << 62
+TESTO_MAX = 60000
+TESTO_HTML_MAX = 200000
+ERRORE_CODA_MAX = 500
 DB_NAME = "pk_agenti"
 DB_CA = os.path.expanduser(os.environ.get("PK_AGENTI_CA", "~/.config/pk-agenti/pkdb-ca.pem"))
 FUSO_LOCALE = ZoneInfo("Europe/Rome")
@@ -134,10 +145,13 @@ def esegui(sql, prova):
     sql = "SET time_zone='+00:00';\n" + sql
     try:
         with tempfile.NamedTemporaryFile("w", dir=os.environ.get("XDG_RUNTIME_DIR", "/tmp"), suffix=".cnf") as tmp:
-            if not cnf:  # password dal vault TPM2, file 0600 su tmpfs cancellato a fine comando
-                pwd = subprocess.run(["secret", "get", "pk-agenti.PASS_LEOBOX"], capture_output=True, text=True, timeout=20).stdout.strip()
+            if not cnf:  # password da env o dal vault TPM2; file 0600 su tmpfs cancellato a fine comando
+                pwd = os.environ.get("PK_AGENTI_PASS", "")
                 if not pwd:
-                    raise ErrorePk("password pk-agenti non leggibile dal vault")
+                    segreto = os.environ.get("PK_AGENTI_SEGRETO") or SEGRETO_PASS_DEFAULT
+                    pwd = subprocess.run(["secret", "get", segreto], capture_output=True, text=True, timeout=20).stdout.strip()
+                if not pwd:
+                    raise ErrorePk("password pk-agenti non leggibile (env PK_AGENTI_PASS o vault)")
                 tmp.write(f"[client]\npassword={pwd}\n")
                 tmp.flush()
                 cnf = tmp.name
@@ -270,6 +284,28 @@ def cmd_promemoria_annulla(args):
 
 # ---------- coda uscita ----------
 
+def valida_message_id(valore):
+    if valore is None:
+        return None
+    if valore < 1 or valore > MESSAGE_ID_MAX:
+        raise ErrorePk(f"message id non valido: {valore}")
+    return valore
+
+
+def valida_priorita(valore):
+    if valore not in PRIORITA_CODA:
+        raise ErrorePk(f"priorita non valida: {valore!r} (atteso normale|urgente)")
+    return valore
+
+
+def valida_ids(valori):
+    if not valori:
+        raise ErrorePk("serve almeno un --id")
+    if len(valori) > LIMITE_PRENDI_MAX:
+        raise ErrorePk(f"troppi id (max {LIMITE_PRENDI_MAX})")
+    return [valida_id(valore) for valore in valori]
+
+
 def cmd_coda_add(args):
     agente = valida_testo("agente", args.agente, 100)
     agent_id = valida_uuid(args.agent_id) if args.agent_id else None
@@ -277,20 +313,114 @@ def cmd_coda_add(args):
     motivo = valida_testo("motivo", args.motivo, 300)
     if not args.testo:
         raise ErrorePk("testo vuoto")
-    priorita = "urgente" if args.urgente else "normale"
+    valida_testo("testo", args.testo, TESTO_MAX)
+    valida_testo("html", args.html, TESTO_HTML_MAX)
+    stato = args.stato or "in_coda"
+    if stato not in STATI_CODA_ADD:
+        raise ErrorePk(f"stato non valido: {stato!r}")
+    message_id = valida_message_id(args.message_id)
+    priorita = "urgente" if (args.urgente or args.priorita == "urgente") else "normale"
     thread_sql = "NULL" if args.thread_id is None else str(int(args.thread_id))
     thread_hash = "" if args.thread_id is None else str(int(args.thread_id))
     h = sha256_di(agente, int(args.chat_id), thread_hash, args.testo)
+    inviato_sql = "UTC_TIMESTAMP()" if stato == "inviato" else "NULL"
+    esito_ricevuta = "ok" if stato == "inviato" else "errore"
+    message_sql = "NULL" if message_id is None else str(message_id)
     sql = (
         "INSERT IGNORE INTO coda_uscita (agente, agent_id, ticket, chat_id, thread_id, "
-        "testo, testo_html, priorita, motivo, h) VALUES ("
+        "testo, testo_html, priorita, motivo, h, stato, inviato_at) VALUES ("
         f"{lit(agente)}, {lit(agent_id)}, {lit(ticket)}, {int(args.chat_id)}, {thread_sql}, "
-        f"{lit(args.testo)}, {lit(args.html)}, {lit(priorita)}, {lit(motivo)}, {lit(h)});\n"
+        f"{lit(args.testo)}, {lit(args.html)}, {lit(priorita)}, {lit(motivo)}, {lit(h)}, "
+        f"{lit(stato)}, {inviato_sql});\n"
         "SET @pk_rc = ROW_COUNT();\n"
-        f"SELECT @pk_rc, id FROM coda_uscita WHERE h = {lit(h)};\n"
+    )
+    if stato != "in_coda":  # ricevuta solo per le righe nuove: un doppione non ne genera
+        sql += (
+            "INSERT INTO ricevute (coda_id, agente, ticket, motivo, priorita, esito, telegram_message_id) "
+            f"SELECT id, agente, ticket, motivo, priorita, {lit(esito_ricevuta)}, {message_sql} "
+            f"FROM coda_uscita WHERE h = {lit(h)} AND @pk_rc = 1;\n"
+        )
+    sql += f"SELECT @pk_rc, id FROM coda_uscita WHERE h = {lit(h)};\n"
+    riga = ultima_riga(esegui(sql, args.prova))
+    nuovo = riga[0] == "1"
+    return {"id": int(riga[1]), "nuovo": nuovo, "priorita": priorita, "stato": stato,
+            "ricevuta": nuovo and stato != "in_coda"}
+
+
+def cmd_coda_prendi(args):
+    priorita = valida_priorita(args.priorita)
+    if args.limite < 1 or args.limite > LIMITE_PRENDI_MAX:
+        raise ErrorePk(f"limite non valido (1-{LIMITE_PRENDI_MAX})")
+    sql = (
+        "SET @pk_lotto = UUID();\n"
+        "UPDATE coda_uscita SET stato = 'in_invio', lotto = @pk_lotto, tentativi = tentativi + 1 "
+        f"WHERE stato = 'in_coda' AND priorita = {lit(priorita)} ORDER BY id LIMIT {args.limite};\n"
+        "SELECT @pk_lotto;\n"
+        "SELECT id, HEX(agente), HEX(agent_id), HEX(ticket), chat_id, thread_id, HEX(testo), "
+        "HEX(testo_html), HEX(motivo), creato_at FROM coda_uscita WHERE lotto = @pk_lotto ORDER BY id;\n"
+    )
+    righe = esegui(sql, args.prova)
+    if not righe:
+        raise ErrorePk("risposta vuota dal database")
+    elementi = [
+        {
+            "id": int(riga[0]),
+            "agente": da_hex(riga[1]),
+            "agent_id": da_hex(riga[2]),
+            "ticket": da_hex(riga[3]),
+            "chat_id": int(riga[4]),
+            "thread_id": None if riga[5] == "NULL" else int(riga[5]),
+            "testo": da_hex(riga[6]),
+            "testo_html": da_hex(riga[7]),
+            "motivo": da_hex(riga[8]),
+            "creato_at": valore(riga[9]),
+        }
+        for riga in righe[1:]
+    ]
+    return {"lotto": valore(righe[0][0]), "righe": elementi}
+
+
+def cmd_coda_esito(args):
+    ids = valida_ids(args.id)
+    if args.esito not in ESITI_CODA:
+        raise ErrorePk(f"esito non valido: {args.esito!r}")
+    message_id = valida_message_id(args.message_id)
+    lista = ", ".join(str(id_) for id_ in ids)
+    message_sql = "NULL" if message_id is None else str(message_id)
+    if args.esito == "ok":
+        aggiornamento = (
+            "UPDATE coda_uscita SET stato = 'inviato', inviato_at = UTC_TIMESTAMP() "
+            f"WHERE id IN ({lista});\n"
+        )
+        esito_ricevuta = "ok"
+    else:
+        errore = (args.errore or "")[:ERRORE_CODA_MAX] or None
+        aggiornamento = (
+            "UPDATE coda_uscita SET stato = CASE WHEN tentativi < "
+            f"{TENTATIVI_MAX} THEN 'in_coda' ELSE 'errore' END, errore = {lit(errore)} "
+            f"WHERE id IN ({lista});\n"
+        )
+        esito_ricevuta = "errore"
+    sql = (
+        aggiornamento
+        + "SET @pk_upd = ROW_COUNT();\n"
+        + "INSERT INTO ricevute (coda_id, agente, ticket, motivo, priorita, esito, telegram_message_id) "
+        + f"SELECT id, agente, ticket, motivo, priorita, {lit(esito_ricevuta)}, {message_sql} "
+        + f"FROM coda_uscita WHERE id IN ({lista});\n"
+        + "SET @pk_ric = ROW_COUNT();\n"
+        + "SELECT @pk_upd, @pk_ric;\n"
     )
     riga = ultima_riga(esegui(sql, args.prova))
-    return {"id": int(riga[1]), "nuovo": riga[0] == "1", "priorita": priorita}
+    return {"aggiornate": int(riga[0]), "ricevute": int(riga[1]), "esito": args.esito}
+
+
+def cmd_coda_conta(args):
+    condizioni = ["stato = 'in_coda'"]
+    if args.priorita:
+        condizioni.append(f"priorita = {lit(valida_priorita(args.priorita))}")
+    sql = f"SELECT COUNT(*) FROM coda_uscita WHERE {' AND '.join(condizioni)};\n"
+    riga = ultima_riga(esegui(sql, args.prova))
+    return {"in_coda": int(riga[0])}
 
 
 # ---------- pratiche ----------
@@ -407,8 +537,24 @@ def costruisci_parser():
     cadd.add_argument("--testo", required=True)
     cadd.add_argument("--html")
     cadd.add_argument("--urgente", action="store_true")
+    cadd.add_argument("--priorita", choices=PRIORITA_CODA)
     cadd.add_argument("--motivo")
+    cadd.add_argument("--stato", choices=STATI_CODA_ADD, default="in_coda")
+    cadd.add_argument("--message-id", type=int)
     cadd.set_defaults(func=cmd_coda_add)
+    prendi = az_coda.add_parser("prendi", parents=[padre_prova])
+    prendi.add_argument("--priorita", choices=PRIORITA_CODA, default="normale")
+    prendi.add_argument("--limite", type=int, default=LIMITE_PRENDI_DEFAULT)
+    prendi.set_defaults(func=cmd_coda_prendi)
+    esito = az_coda.add_parser("esito", parents=[padre_prova])
+    esito.add_argument("--id", type=int, action="append", required=True)
+    esito.add_argument("--esito", choices=ESITI_CODA, required=True)
+    esito.add_argument("--message-id", type=int)
+    esito.add_argument("--errore")
+    esito.set_defaults(func=cmd_coda_esito)
+    conta = az_coda.add_parser("conta", parents=[padre_prova])
+    conta.add_argument("--priorita", choices=PRIORITA_CODA)
+    conta.set_defaults(func=cmd_coda_conta)
 
     pratica = radice.add_parser("pratica", parents=[padre_prova])
     az_prat = pratica.add_subparsers(dest="azione", required=True)
