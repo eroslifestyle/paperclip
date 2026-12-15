@@ -85,6 +85,19 @@ def valida_testo(nome, valore, massimo):
     return valore
 
 
+SOLO_AGENTE_ENV = "PK_AGENTI_SOLO_AGENTE"
+MSG_NON_TUO = "promemoria non tuo o inesistente"
+MSG_PRATICA_NON_TUA = "pratica non tua o inesistente"
+
+
+def solo_agente():
+    """Agente a cui il broker delle segretarie vincola la CLI. Assente = nessun vincolo (uso interno invariato).
+    Impostata ma vuota o non UUID = errore (fail closed)."""
+    if SOLO_AGENTE_ENV not in os.environ:
+        return None
+    return valida_uuid(os.environ[SOLO_AGENTE_ENV])
+
+
 # ---------- SQL e tempo ----------
 
 def lit(testo):
@@ -185,6 +198,9 @@ def ultima_riga(righe):
 
 def cmd_promemoria_add(args):
     agente = valida_uuid(args.agente)
+    solo = solo_agente()
+    if solo and agente != solo:
+        raise ErrorePk("promemoria add: --agente diverso dal tuo")
     ticket = valida_ticket(args.ticket) if args.ticket else None
     titolo = valida_testo("titolo", args.titolo, 200)
     canale = valida_testo("canale", args.canale, 100)
@@ -220,8 +236,13 @@ def cmd_promemoria_add(args):
 
 def cmd_promemoria_elenco(args):
     condizioni = []
-    if args.agente:
-        condizioni.append(f"owner_agent_id = {lit(valida_uuid(args.agente))}")
+    solo = solo_agente()
+    agente = valida_uuid(args.agente) if args.agente else None
+    if solo and agente and agente != solo:
+        raise ErrorePk("promemoria elenco: --agente diverso dal tuo")
+    agente = solo or agente
+    if agente:
+        condizioni.append(f"owner_agent_id = {lit(agente)}")
     if args.stato:
         if args.stato not in STATI_PROMEMORIA:
             raise ErrorePk(f"stato non valido: {args.stato!r}")
@@ -250,13 +271,15 @@ def cmd_promemoria_elenco(args):
 
 def cmd_promemoria_fatto(args):
     id_ = valida_id(args.id)
-    sql_lettura = f"SELECT HEX(ricorrenza), quando FROM promemoria WHERE id = {id_};\n"
+    solo = solo_agente()
+    dove_owner = f" AND owner_agent_id = {lit(solo)}" if solo else ""
+    sql_lettura = f"SELECT HEX(ricorrenza), quando FROM promemoria WHERE id = {id_}{dove_owner};\n"
     righe = esegui(sql_lettura, args.prova)
     if not righe:
-        raise ErrorePk(f"promemoria {id_} non trovato")
+        raise ErrorePk(MSG_NON_TUO if solo else f"promemoria {id_} non trovato")
     ricorrenza = da_hex(righe[0][0])
     if ricorrenza == "none":
-        esegui(f"UPDATE promemoria SET stato = 'fatto' WHERE id = {id_};\n", args.prova)
+        esegui(f"UPDATE promemoria SET stato = 'fatto' WHERE id = {id_}{dove_owner};\n", args.prova)
         return {"id": id_, "stato": "fatto"}
     if not ricorrenza.startswith("daily@") or not HHMM_RE.fullmatch(ricorrenza[6:]):
         raise ErrorePk(f"ricorrenza non valida nel database: {ricorrenza!r}")
@@ -266,7 +289,7 @@ def cmd_promemoria_fatto(args):
     prossimo = prossimo_daily(ricorrenza[6:], adesso_utc())
     esegui(
         f"UPDATE promemoria SET stato = 'attivo', quando = {data_sql(prossimo)} "
-        f"WHERE id = {id_};\n",
+        f"WHERE id = {id_}{dove_owner};\n",
         args.prova,
     )
     return {"id": id_, "stato": "attivo", "quando_utc": prossimo.strftime(FMT_DT)}
@@ -274,13 +297,15 @@ def cmd_promemoria_fatto(args):
 
 def cmd_promemoria_annulla(args):
     id_ = valida_id(args.id)
+    solo = solo_agente()
+    dove_owner = f" AND owner_agent_id = {lit(solo)}" if solo else ""
     sql = (
-        f"UPDATE promemoria SET stato = 'annullato' WHERE id = {id_};\n"
+        f"UPDATE promemoria SET stato = 'annullato' WHERE id = {id_}{dove_owner};\n"
         "SELECT ROW_COUNT();\n"
     )
     riga = ultima_riga(esegui(sql, args.prova))
     if riga[0] == "0":
-        raise ErrorePk(f"promemoria {id_} non trovato o gia' annullato")
+        raise ErrorePk(MSG_NON_TUO if solo else f"promemoria {id_} non trovato o gia' annullato")
     return {"id": id_, "stato": "annullato"}
 
 
@@ -434,6 +459,9 @@ def cmd_coda_conta(args):
 def cmd_pratica_note(args):
     ticket = valida_ticket(args.ticket)
     agente_id = valida_uuid(args.agente)
+    solo = solo_agente()
+    if solo and agente_id != solo:
+        raise ErrorePk("pratica note: --agente diverso dal tuo")
     campi = [
         ("titolare", valida_testo("titolare", args.titolare, 100)),
         ("fatto", args.fatto),
@@ -450,25 +478,40 @@ def cmd_pratica_note(args):
         aggiornamenti.append("ultimo_esito_at = UTC_TIMESTAMP()")
     if not aggiornamenti:
         aggiornamenti = ["ticket = ticket"]
-    sql = (
-        f"INSERT INTO pratiche ({', '.join(colonne)}) VALUES ({', '.join(valori)}) "
-        f"ON DUPLICATE KEY UPDATE {', '.join(aggiornamenti)};\n"
-    )
-    esegui(sql, args.prova)
+    if solo:
+        # pratica gia' di un altro titolare: l'INSERT non viene eseguito (WHERE @pk_altro = 0) e si riporta errore
+        sql = (
+            f"SET @pk_altro = (SELECT COUNT(*) FROM pratiche WHERE ticket = {lit(ticket)} "
+            f"AND NOT (titolare_agent_id <=> {lit(solo)}));\n"
+            f"INSERT INTO pratiche ({', '.join(colonne)}) SELECT {', '.join(valori)} FROM DUAL WHERE @pk_altro = 0 "
+            f"ON DUPLICATE KEY UPDATE {', '.join(aggiornamenti)};\n"
+            "SELECT @pk_altro;\n"
+        )
+        riga = ultima_riga(esegui(sql, args.prova))
+        if riga[0] != "0":
+            raise ErrorePk(f"pratica {ticket} di un altro titolare: non tua")
+    else:
+        sql = (
+            f"INSERT INTO pratiche ({', '.join(colonne)}) VALUES ({', '.join(valori)}) "
+            f"ON DUPLICATE KEY UPDATE {', '.join(aggiornamenti)};\n"
+        )
+        esegui(sql, args.prova)
     aggiornati = [nome for nome, _ in passati] + (["ultimo_esito_at"] if args.esito else [])
     return {"ticket": ticket, "campi_aggiornati": aggiornati}
 
 
 def cmd_pratica_leggi(args):
     ticket = valida_ticket(args.ticket)
+    solo = solo_agente()
+    dove_titolare = f" AND titolare_agent_id = {lit(solo)}" if solo else ""
     sql = (
         "SELECT HEX(ticket), HEX(titolare_agent_id), HEX(titolare), stato, HEX(fatto), "
         "HEX(decisioni), HEX(resta), aperta_at, ultimo_esito_at, segnalata_at "
-        f"FROM pratiche WHERE ticket = {lit(ticket)};\n"
+        f"FROM pratiche WHERE ticket = {lit(ticket)}{dove_titolare};\n"
     )
     righe = esegui(sql, args.prova)
     if not righe:
-        raise ErrorePk(f"pratica {ticket} non trovata")
+        raise ErrorePk(MSG_PRATICA_NON_TUA if solo else f"pratica {ticket} non trovata")
     riga = righe[0]
     pratica = {
         "ticket": da_hex(riga[0]),
@@ -487,13 +530,15 @@ def cmd_pratica_leggi(args):
 
 def cmd_pratica_chiudi(args):
     ticket = valida_ticket(args.ticket)
+    solo = solo_agente()
+    dove_titolare = f" AND titolare_agent_id = {lit(solo)}" if solo else ""
     sql = (
-        f"UPDATE pratiche SET stato = 'chiusa' WHERE ticket = {lit(ticket)};\n"
+        f"UPDATE pratiche SET stato = 'chiusa' WHERE ticket = {lit(ticket)}{dove_titolare};\n"
         "SELECT ROW_COUNT();\n"
     )
     riga = ultima_riga(esegui(sql, args.prova))
     if riga[0] == "0":
-        raise ErrorePk(f"pratica {ticket} non trovata o gia' chiusa")
+        raise ErrorePk(MSG_PRATICA_NON_TUA if solo else f"pratica {ticket} non trovata o gia' chiusa")
     return {"ticket": ticket, "stato": "chiusa"}
 
 
