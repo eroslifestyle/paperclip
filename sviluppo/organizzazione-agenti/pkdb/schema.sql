@@ -42,14 +42,17 @@ CREATE TABLE IF NOT EXISTS coda_uscita (
   priorita ENUM('urgente','normale') NOT NULL DEFAULT 'normale',
   motivo VARCHAR(300) NULL,
   h CHAR(64) NOT NULL,
-  stato ENUM('in_coda','inviato','errore','scartato') NOT NULL DEFAULT 'in_coda',
+  stato ENUM('in_coda','in_invio','inviato','errore','scartato') NOT NULL DEFAULT 'in_coda',
   tentativi INT UNSIGNED NOT NULL DEFAULT 0,
+  lotto CHAR(36) NULL,
+  preso_at DATETIME NULL,
   errore VARCHAR(500) NULL,
   creato_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   inviato_at DATETIME NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_coda_uscita_h (h),
-  KEY idx_coda_uscita_stato (stato, priorita, creato_at)
+  KEY idx_coda_uscita_stato (stato, priorita, creato_at),
+  KEY idx_coda_lotto (lotto)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Ricevute di invio (una per tentativo andato a buon fine o fallito)

@@ -1,0 +1,309 @@
+{
+  "name": "pk-agenti pratiche scadute (F3)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "1b9b314c-db4d-4d8b-96fb-1fde7e88651b",
+      "name": "Schedule 09:00 Roma",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT ticket, titolare_agent_id, titolare, DATE_FORMAT(COALESCE(ultimo_esito_at, aperta_at),'%Y-%m-%d') AS ultimo FROM pratiche WHERE stato<>'chiusa' AND COALESCE(ultimo_esito_at, aperta_at) < UTC_TIMESTAMP() - INTERVAL 7 DAY AND (segnalata_at IS NULL OR segnalata_at < UTC_TIMESTAMP() - INTERVAL 7 DAY) LIMIT 50",
+        "options": {}
+      },
+      "id": "10b495db-4c8a-46d3-856a-7aa05ad3fe65",
+      "name": "Leggi pratiche scadute",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "PkAgentiDb0000001",
+          "name": "PK MariaDB agenti (pk_agenti)"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d07944a1-c34a-4403-a5f5-bd8912b0e932",
+              "leftValue": "={{ $json.ticket }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0f0a8e66-b978-4a21-beae-1dc858bc65c4",
+      "name": "Esistono pratiche?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst helpers = this.helpers;\nconst BASE_PONTE = 'http://100.71.178.53:3443';\nconst CHIAVE_PONTE = '__CHIAVE_PONTE__';\nconst INTESTAZIONI_PONTE = {\n  Host: '127.0.0.1:3100',\n  'X-PK-Ponte': CHIAVE_PONTE,\n  'Content-Type': 'application/json',\n  Accept: 'application/json',\n};\nconst TIMEOUT_PONTE_MS = 20000;\nconst ERRORE_MAX_CARATTERI = 300;\n\nasync function chiamaPonte(metodo, percorso, corpo) {\n  const opzioni = {\n    method: metodo,\n    url: BASE_PONTE + percorso,\n    headers: INTESTAZIONI_PONTE,\n    json: true,\n    timeout: TIMEOUT_PONTE_MS,\n  };\n  if (corpo !== undefined) opzioni.body = corpo;\n  return helpers.httpRequest(opzioni);\n}\n\nfunction troncaErrore(errore) {\n  const messaggio = errore && errore.message ? errore.message : String(errore);\n  return messaggio.slice(0, ERRORE_MAX_CARATTERI);\n}\n\nasync function commentaTicket(ticket, testo) {\n  const percorsoIssue = '/api/issues/' + encodeURIComponent(ticket);\n  const issue = await chiamaPonte('GET', percorsoIssue);\n  const commento = await chiamaPonte('POST', percorsoIssue + '/comments', { body: testo });\n  return { issueId: issue.id, commentId: commento.id };\n}\n\nasync function risvegliaAgente(agentId, issueId, commentId) {\n  return chiamaPonte('POST', '/api/agents/' + encodeURIComponent(agentId) + '/wakeup', {\n    source: 'on_demand',\n    triggerDetail: 'callback',\n    reason: 'issue_commented',\n    payload: { issueId, commentId },\n  });\n}\n\nfunction testoCommentoPratica(pratica) {\n  return `📋 Pratica senza esito da oltre 7 giorni (ultimo esito ${pratica.ultimo}). Aggiorna la nota con pk-agenti pratica note --ticket ${pratica.ticket} ... --esito, oppure chiudila se è finita. Non chiuderla se manca qualcosa: scrivi cosa manca in «Resta».`;\n}\n\nasync function gestisciPratica(pratica) {\n  const base = {\n    ticket: pratica.ticket,\n    titolare_agent_id: pratica.titolare_agent_id,\n    titolare: pratica.titolare,\n    ultimo: pratica.ultimo,\n  };\n  try {\n    const { issueId, commentId } = await commentaTicket(pratica.ticket, testoCommentoPratica(pratica));\n    await risvegliaAgente(pratica.titolare_agent_id, issueId, commentId);\n    return { ...base, esito: 'ok', errore: null };\n  } catch (errore) {\n    return { ...base, esito: 'errore', errore: troncaErrore(errore) };\n  }\n}\n\nconst pratiche = $input.all().map((elemento) => elemento.json).filter((pratica) => pratica.ticket);\nconst esiti = [];\nfor (const pratica of pratiche) {\n  esiti.push(await gestisciPratica(pratica));\n}\nreturn esiti.map((esito) => ({ json: esito }));\n"
+      },
+      "id": "ac14d632-aee5-4ffa-ab75-6654b00c1303",
+      "name": "Gestisci pratiche",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e039e842-6fcb-4961-a2a8-1a1765b87d55",
+              "leftValue": "={{ $json.esito }}",
+              "rightValue": "ok",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "95b26187-901b-48cf-af14-db2befe6e29f",
+      "name": "Notifica riuscita?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE pratiche SET segnalata_at = UTC_TIMESTAMP() WHERE ticket = $1",
+        "options": {
+          "queryReplacement": "={{ [ $json.ticket ] }}"
+        }
+      },
+      "id": "08e19750-5ddd-4d6e-a989-1b9e2e987410",
+      "name": "Segna segnalata",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1340,
+        120
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "PkAgentiDb0000001",
+          "name": "PK MariaDB agenti (pk_agenti)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst MAX_RIGHE_RIEPILOGO = 30;\nconst esiti = $('Gestisci pratiche').all().map((elemento) => elemento.json);\nconst righe = esiti.map((e) => `- ${e.ticket} · ${e.titolare || 'titolare n/d'} · ultimo esito ${e.ultimo}${e.esito === 'ok' ? '' : ' (notifica non inviata)'}`);\nconst intestazione = `📋 Pratiche senza esito da oltre 7 giorni: ${esiti.length}`;\nconst corpo = righe.length <= MAX_RIGHE_RIEPILOGO - 1\n  ? righe\n  : [...righe.slice(0, MAX_RIGHE_RIEPILOGO - 2), `… e altre ${righe.length - (MAX_RIGHE_RIEPILOGO - 2)}`];\nreturn [{ json: { testo: [intestazione, ...corpo].join('\\n'), n: esiti.length } }];\n"
+      },
+      "id": "5b83bc68-bf10-4c82-a580-6aca31543e6f",
+      "name": "Prepara riepilogo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "097573f1-3170-44d5-a744-72060bbe5f2f",
+              "leftValue": "={{ $json.n }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e1583f4c-208f-4acb-a0ee-568607422739",
+      "name": "Riepilogo non vuoto?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT IGNORE INTO coda_uscita (agente, ticket, chat_id, thread_id, testo, testo_html, priorita, motivo, h, creato_at) VALUES ('pk-agenti', NULL, -1004324164275, 9, $1, NULL, 'normale', 'pratiche scadute', SHA2(CONCAT('pratiche-scadute|', DATE(UTC_TIMESTAMP())), 256), UTC_TIMESTAMP())",
+        "options": {
+          "queryReplacement": "={{ [ $json.testo ] }}"
+        }
+      },
+      "id": "b64ddc26-9628-4f4d-9856-8437e1ab7a27",
+      "name": "Accoda riepilogo",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1560,
+        420
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "PkAgentiDb0000001",
+          "name": "PK MariaDB agenti (pk_agenti)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule 09:00 Roma": {
+      "main": [
+        [
+          {
+            "node": "Leggi pratiche scadute",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leggi pratiche scadute": {
+      "main": [
+        [
+          {
+            "node": "Esistono pratiche?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esistono pratiche?": {
+      "main": [
+        [
+          {
+            "node": "Gestisci pratiche",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gestisci pratiche": {
+      "main": [
+        [
+          {
+            "node": "Notifica riuscita?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prepara riepilogo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notifica riuscita?": {
+      "main": [
+        [
+          {
+            "node": "Segna segnalata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepara riepilogo": {
+      "main": [
+        [
+          {
+            "node": "Riepilogo non vuoto?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Riepilogo non vuoto?": {
+      "main": [
+        [
+          {
+            "node": "Accoda riepilogo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Rome"
+  },
+  "active": false,
+  "pinData": {}
+}

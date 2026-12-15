@@ -261,7 +261,9 @@ def cmd_promemoria_fatto(args):
     if not ricorrenza.startswith("daily@") or not HHMM_RE.fullmatch(ricorrenza[6:]):
         raise ErrorePk(f"ricorrenza non valida nel database: {ricorrenza!r}")
     quando_attuale = datetime.strptime(righe[0][1], FMT_DT)
-    prossimo = prossimo_daily(ricorrenza[6:], max(adesso_utc(), quando_attuale))
+    if quando_attuale > adesso_utc():  # lo schedulatore l'ha gia' ripianificato: «fatto» non deve saltare un giorno
+        return {"id": id_, "stato": "attivo", "quando_utc": quando_attuale.strftime(FMT_DT), "invariato": True}
+    prossimo = prossimo_daily(ricorrenza[6:], adesso_utc())
     esegui(
         f"UPDATE promemoria SET stato = 'attivo', quando = {data_sql(prossimo)} "
         f"WHERE id = {id_};\n",
@@ -352,8 +354,12 @@ def cmd_coda_prendi(args):
     if args.limite < 1 or args.limite > LIMITE_PRENDI_MAX:
         raise ErrorePk(f"limite non valido (1-{LIMITE_PRENDI_MAX})")
     sql = (
+        # righe rimaste in_invio da un giro morto a meta': tornano in coda dopo 30 minuti
+        "UPDATE coda_uscita SET stato = 'in_coda' WHERE stato = 'in_invio' "
+        "AND preso_at < UTC_TIMESTAMP() - INTERVAL 30 MINUTE;\n"
         "SET @pk_lotto = UUID();\n"
-        "UPDATE coda_uscita SET stato = 'in_invio', lotto = @pk_lotto, tentativi = tentativi + 1 "
+        "UPDATE coda_uscita SET stato = 'in_invio', lotto = @pk_lotto, preso_at = UTC_TIMESTAMP(), "
+        "tentativi = tentativi + 1 "
         f"WHERE stato = 'in_coda' AND priorita = {lit(priorita)} ORDER BY id LIMIT {args.limite};\n"
         "SELECT @pk_lotto;\n"
         "SELECT id, HEX(agente), HEX(agent_id), HEX(ticket), chat_id, thread_id, HEX(testo), "

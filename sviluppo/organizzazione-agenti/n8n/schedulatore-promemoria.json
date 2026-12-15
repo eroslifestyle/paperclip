@@ -1,0 +1,244 @@
+{
+  "name": "pk-agenti schedulatore promemoria (F3)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "c32c75dc-9b23-4175-a94f-cd7fa4c7779a",
+      "name": "Schedule ogni minuto",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, owner_agent_id, ticket, titolo, brief, DATE_FORMAT(quando,'%Y-%m-%dT%H:%i:%sZ') AS quando, finestra_s, ricorrenza, TIMESTAMPDIFF(SECOND, quando, UTC_TIMESTAMP()) AS ritardo_s FROM promemoria WHERE stato='attivo' AND quando <= UTC_TIMESTAMP() ORDER BY quando LIMIT 20",
+        "options": {}
+      },
+      "id": "4fe71766-b686-4b08-9dee-75f1a085933e",
+      "name": "Leggi promemoria scaduti",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "PkAgentiDb0000001",
+          "name": "PK MariaDB agenti (pk_agenti)"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d8c98920-d17d-4683-9d1d-05fef1cfa862",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2a389e15-6735-43eb-8426-a62733d8b844",
+      "name": "Esistono promemoria?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst helpers = this.helpers;\nconst BASE_PONTE = 'http://100.71.178.53:3443';\nconst CHIAVE_PONTE = '__CHIAVE_PONTE__';\nconst INTESTAZIONI_PONTE = {\n  Host: '127.0.0.1:3100',\n  'X-PK-Ponte': CHIAVE_PONTE,\n  'Content-Type': 'application/json',\n  Accept: 'application/json',\n};\nconst TIMEOUT_PONTE_MS = 20000;\nconst ERRORE_MAX_CARATTERI = 300;\n\nasync function chiamaPonte(metodo, percorso, corpo) {\n  const opzioni = {\n    method: metodo,\n    url: BASE_PONTE + percorso,\n    headers: INTESTAZIONI_PONTE,\n    json: true,\n    timeout: TIMEOUT_PONTE_MS,\n  };\n  if (corpo !== undefined) opzioni.body = corpo;\n  return helpers.httpRequest(opzioni);\n}\n\nfunction troncaErrore(errore) {\n  const messaggio = errore && errore.message ? errore.message : String(errore);\n  return messaggio.slice(0, ERRORE_MAX_CARATTERI);\n}\n\nasync function commentaTicket(ticket, testo) {\n  const percorsoIssue = '/api/issues/' + encodeURIComponent(ticket);\n  const issue = await chiamaPonte('GET', percorsoIssue);\n  const commento = await chiamaPonte('POST', percorsoIssue + '/comments', { body: testo });\n  return { issueId: issue.id, commentId: commento.id };\n}\n\nasync function risvegliaAgente(agentId, issueId, commentId) {\n  return chiamaPonte('POST', '/api/agents/' + encodeURIComponent(agentId) + '/wakeup', {\n    source: 'on_demand',\n    triggerDetail: 'callback',\n    reason: 'issue_commented',\n    payload: { issueId, commentId },\n  });\n}\n\nconst FUSO_PROMEMORIA = 'Europe/Rome';\n\nfunction offsetRomaMinuti(istante) {\n  const parti = new Intl.DateTimeFormat('en-US', {\n    timeZone: FUSO_PROMEMORIA,\n    hourCycle: 'h23',\n    year: 'numeric',\n    month: '2-digit',\n    day: '2-digit',\n    hour: '2-digit',\n    minute: '2-digit',\n    second: '2-digit',\n  }).formatToParts(istante);\n  const valori = {};\n  for (const parte of parti) valori[parte.type] = Number(parte.value);\n  const comeUtc = Date.UTC(valori.year, valori.month - 1, valori.day, valori.hour, valori.minute, valori.second);\n  return Math.round((comeUtc - istante.getTime()) / 60000);\n}\n\nfunction istanteRoma(anno, mese, giorno, ore, minuti) {\n  const ipotesi = Date.UTC(anno, mese - 1, giorno, ore, minuti);\n  const offsetIniziale = offsetRomaMinuti(new Date(ipotesi));\n  const tentativo = ipotesi - offsetIniziale * 60000;\n  const offsetEffettivo = offsetRomaMinuti(new Date(tentativo));\n  return new Date(ipotesi - offsetEffettivo * 60000);\n}\n\nfunction prossimoDaily(ricorrenza, istante = new Date()) {\n  const corrispondenza = /^daily@(\\d{2}):(\\d{2})$/.exec(ricorrenza || '');\n  if (!corrispondenza) throw new Error('ricorrenza non valida: ' + ricorrenza);\n  const ore = Number(corrispondenza[1]);\n  const minuti = Number(corrispondenza[2]);\n  if (ore > 23 || minuti > 59) throw new Error('orario non valido: ' + ricorrenza);\n  const parti = new Intl.DateTimeFormat('en-US', {\n    timeZone: FUSO_PROMEMORIA,\n    year: 'numeric',\n    month: '2-digit',\n    day: '2-digit',\n  }).formatToParts(istante);\n  const valori = {};\n  for (const parte of parti) valori[parte.type] = Number(parte.value);\n  const domaniUtc = new Date(Date.UTC(valori.year, valori.month - 1, valori.day + 1));\n  const destinazione = istanteRoma(\n    domaniUtc.getUTCFullYear(),\n    domaniUtc.getUTCMonth() + 1,\n    domaniUtc.getUTCDate(),\n    ore,\n    minuti,\n  );\n  return destinazione.toISOString().slice(0, 19).replace('T', ' ');\n}\n\nfunction testoPromemoria(riga) {\n  return `⏰ Promemoria automatico #${riga.id} (pk-agenti): ${riga.titolo}\\n\\n${riga.brief || ''}\\n\\n${String(riga.ricorrenza || '').startsWith('daily@') ? 'Giornaliero: si ripianifica da solo, NON serve «promemoria fatto».' : 'Quando hai finito: pk-agenti promemoria fatto --id ' + riga.id}`;\n}\n\nasync function gestisciPromemoria(riga) {\n  let prossimo = null;\n  try {\n    if (String(riga.ricorrenza || '').startsWith('daily@')) {\n      prossimo = prossimoDaily(riga.ricorrenza);\n    }\n  } catch (errore) {\n    return { id: riga.id, azione: 'errore', prossimo: null, errore: troncaErrore(errore) };\n  }\n  if (Number(riga.ritardo_s) > Number(riga.finestra_s)) {\n    return { id: riga.id, azione: 'mancato', prossimo, errore: null };\n  }\n  if (!riga.ticket) {\n    return { id: riga.id, azione: 'errore', prossimo, errore: 'promemoria senza ticket' };\n  }\n  try {\n    const { issueId, commentId } = await commentaTicket(riga.ticket, testoPromemoria(riga));\n    await risvegliaAgente(riga.owner_agent_id, issueId, commentId);\n    return { id: riga.id, azione: 'svegliato', prossimo, errore: null };\n  } catch (errore) {\n    return { id: riga.id, azione: 'errore', prossimo, errore: troncaErrore(errore) };\n  }\n}\n\nconst righe = $input.all().map((elemento) => elemento.json).filter((riga) => riga.id);\nconst esiti = [];\nfor (const riga of righe) {\n  esiti.push(await gestisciPromemoria(riga));\n}\nreturn esiti.map((esito) => ({ json: esito }));\n"
+      },
+      "id": "e6be39a0-9a72-4eee-8ddd-30c74321aecb",
+      "name": "Gestisci promemoria",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "71f3a0d6-a067-4b45-a3db-2cbe1845f498",
+              "leftValue": "={{ $json.prossimo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "51003526-728a-42c8-8ec5-73a23b139c85",
+      "name": "Ha prossimo daily?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE promemoria SET quando = $1, ultimo_scatto = UTC_TIMESTAMP(), scatti = scatti + 1 WHERE id = $2 AND stato = 'attivo'",
+        "options": {
+          "queryReplacement": "={{ [ $json.prossimo, $json.id ] }}"
+        }
+      },
+      "id": "27e0eeac-6b38-485a-b095-300dfa53bdb5",
+      "name": "Aggiorna daily",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1340,
+        200
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "PkAgentiDb0000001",
+          "name": "PK MariaDB agenti (pk_agenti)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE promemoria SET stato = CASE WHEN $1 = 'svegliato' THEN 'svegliato' WHEN $1 = 'mancato' THEN 'scaduto' WHEN scatti + 1 >= 3 THEN 'scaduto' ELSE 'attivo' END, scatti = scatti + 1, ultimo_scatto = UTC_TIMESTAMP() WHERE id = $2 AND stato = 'attivo'",
+        "options": {
+          "queryReplacement": "={{ [ $json.azione, $json.id ] }}"
+        }
+      },
+      "id": "f2d8013e-cb82-4a90-8464-bd8109ad216e",
+      "name": "Aggiorna one-shot",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1340,
+        400
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "PkAgentiDb0000001",
+          "name": "PK MariaDB agenti (pk_agenti)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule ogni minuto": {
+      "main": [
+        [
+          {
+            "node": "Leggi promemoria scaduti",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leggi promemoria scaduti": {
+      "main": [
+        [
+          {
+            "node": "Esistono promemoria?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esistono promemoria?": {
+      "main": [
+        [
+          {
+            "node": "Gestisci promemoria",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gestisci promemoria": {
+      "main": [
+        [
+          {
+            "node": "Ha prossimo daily?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ha prossimo daily?": {
+      "main": [
+        [
+          {
+            "node": "Aggiorna daily",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aggiorna one-shot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Rome"
+  },
+  "active": false,
+  "pinData": {}
+}
