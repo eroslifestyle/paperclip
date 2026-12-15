@@ -27,7 +27,7 @@ MEMORY_NUOVO = (
 RIFERITO_NUOVO = "# Già riferito a Eros (ultimi 30, il più recente in fondo)\n\n"
 README_NOTE = "Note su Eros e clienti: preferenze, correzioni.\n"
 README_PROGRESSI = (
-    "Un file per ticket aperto: KRE-N.md con Fatto / Manca / Prossimo passo. "
+    "Un file per ticket aperto: KRE-N.md con Fatto / Decisioni valide / Resta (stesse sezioni di pk-agenti pratica note). "
     "Cancellalo a ticket chiuso.\n"
 )
 # File dello scheletro creati solo se mancanti (path relativo a memoria-claude/).
@@ -41,7 +41,7 @@ BLOCK = """<!-- pk-memoria-standard:inizio -->
 - La tua memoria automatica (MEMORY.md si carica da solo) e' l'unica cosa che sopravvive tra i run: ogni run riparte da zero.
 - MEMORY.md = solo indice, una riga per file.
 - riferito.md = cosa hai gia' detto a Eros: leggilo prima di scrivergli e non ripetere.
-- progressi/KRE-N.md per ogni ticket che dura piu' di un run: Fatto / Manca / Prossimo passo. Aggiornalo a fine run, cancellalo a ticket chiuso.
+- progressi/KRE-N.md per ogni ticket che dura piu' di un run: Fatto / Decisioni valide / Resta (copia con pk-agenti pratica note). Aggiornalo a fine run, cancellalo a ticket chiuso.
 - note/ = cosa hai imparato su Eros e sui clienti (preferenze, correzioni).
 - Salva solo cio' che non puoi ritrovare: per cio' che sta gia' nel ticket o nel repo scrivi il puntatore, non la copia.
 
