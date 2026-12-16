@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audit bug Paperclip — 16/12/2026 notte</title>
+<style>
+/* Autonomo: nessun CDN, nessun font esterno, nessuno script. Palette validata (skill dataviz). */
+:root{
+  color-scheme: light;
+  --page:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink2:#666666;
+  --grid:#e7e7e7; --axis:#c2c2c2; --ring:rgba(11,11,11,.10); --rest:#c2c2c2;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894;               /* Vecchio, Nuovo, Proposta */
+  --o1:#84b9f3; --o2:#338ced; --o3:#1757ac;               /* rampa ordinale blu */
+  --good:#0aac23; --warn:#fbb315; --crit:#dc3c3d; --good-text:#006c10;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme: dark;
+    --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c;
+    --grid:#303030; --axis:#474747; --ring:rgba(255,255,255,.10); --rest:#474747;
+    --s1:#338ced; --s2:#e76624; --s3:#00a888; --good-text:#53c556;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--page);color:var(--ink);
+  font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1120px;margin:0 auto;padding:32px 20px 80px}
+h1{font-size:clamp(28px,4.4vw,44px);line-height:1.1;margin:0 0 8px;letter-spacing:-.02em}
+h2{font-size:24px;margin:56px 0 4px;letter-spacing:-.01em}
+h3{font-size:16px;margin:0 0 2px}
+p{margin:0 0 12px}
+.sub,.note,.cap{color:var(--ink2)}
+.sub{font-size:15px;margin:0 0 16px}
+.note{font-size:13px}
+.cap{font-size:13px;margin:0 0 12px}
+a{color:var(--s1)}
+nav.toc{display:flex;flex-wrap:wrap;gap:8px 18px;margin:20px 0 0;font-size:14px}
+nav.toc a{color:var(--ink2);text-decoration:none;border-bottom:1px solid var(--grid)}
+nav.toc a:hover{color:var(--ink);border-color:var(--ink)}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 0;font-size:13px;color:var(--ink2)}
+.tag{border:1px solid var(--grid);border-radius:999px;padding:1px 10px;background:var(--surface)}
+
+/* schede */
+.card{background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:20px}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.g4{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+
+/* verdetto */
+.verdict{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;margin-top:28px;padding:28px}
+.verdict .q{color:var(--ink2);font-size:15px;margin:0 0 6px}
+.verdict .big{font-size:clamp(64px,10vw,104px);line-height:1;font-weight:700;letter-spacing:-.04em;margin:0 0 8px}
+.verdict ul{margin:12px 0 0;padding-left:18px}
+.verdict li{margin:4px 0}
+@media (max-width:760px){.verdict{grid-template-columns:1fr}}
+
+/* tessere numeriche */
+.stat .v{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.02em}
+.stat .l{font-size:14px;margin-top:6px}
+.stat .e{font-size:12px;color:var(--ink2);margin-top:4px}
+.stat.bad .v{color:var(--ink)}
+.stat .bar{height:4px;border-radius:2px;background:var(--grid);margin-top:10px;overflow:hidden}
+.stat .bar i{display:block;height:100%;background:var(--s1)}
+
+/* barre classificate (singola serie = un solo colore) */
+.rank{display:grid;grid-template-columns:minmax(120px,210px) 1fr;gap:8px 12px;align-items:center;margin:0}
+.rank .n{font-size:14px;text-align:right}
+.rank .t{position:relative;height:16px;background:transparent;border-left:1px solid var(--axis)}
+.rank .t b{display:block;height:100%;background:var(--s1);border-radius:0 4px 4px 0;min-width:2px}
+.rank .t span{position:absolute;top:50%;transform:translateY(-50%);margin-left:8px;font-size:13px;white-space:nowrap}
+/* etichetta del valore in punta alla barra, sempre fuori dalla barra: la pista riserva 96 px a destra */
+.rank:not(.rg) .t{display:flex;align-items:center;gap:8px;padding-right:96px}
+.rank:not(.rg) .t b{flex:none}
+.rank:not(.rg) .t span{position:static;transform:none;margin:0}
+.rank.rg{grid-template-columns:minmax(120px,170px) 1fr}
+.rank.rg .t{margin-right:96px}
+.rank .row{display:contents}
+.rank .row:hover .t b,.rank .row:focus-within .t b{filter:brightness(1.12)}
+@media (max-width:560px){.rank,.rank.rg{grid-template-columns:1fr}.rank .n{text-align:left}}
+
+/* colonne */
+.cols{position:relative;height:200px;margin:6px 0 0 34px;border-bottom:1px solid var(--axis)}
+.cols .gl{position:absolute;left:0;right:0;border-top:1px solid var(--grid)}
+.cols .gl i{position:absolute;left:-34px;top:-9px;font-size:11px;font-style:normal;color:var(--ink2);width:28px;text-align:right}
+.cols .bars{position:absolute;inset:0;display:flex;align-items:flex-end;gap:8px;padding:0 4px}
+.cols .c{flex:1;position:relative;display:flex;flex-direction:column;justify-content:flex-end;height:100%}
+.cols .c b{display:block;max-width:24px;width:100%;margin:0 auto;background:var(--s1);border-radius:4px 4px 0 0}
+.cols .c u{position:absolute;left:50%;transform:translateX(-50%);font-size:11px;text-decoration:none;white-space:nowrap}
+.axisx{display:flex;gap:8px;margin:6px 0 0 34px;padding:0 4px;font-size:11px;color:var(--ink2)}
+.axisx span{flex:1;text-align:center}
+
+/* barra segmentata alta */
+.seg{display:flex;gap:2px;height:30px;margin:8px 0}
+.seg i{display:block;height:100%}
+.seg i:first-child{border-radius:6px 0 0 6px}.seg i:last-child{border-radius:0 6px 6px 0}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;margin:6px 0}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:10px;height:10px;border-radius:2px;display:inline-block}
+
+/* tooltip al passaggio (nessuno script) */
+[data-tip]{position:relative}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{
+  content:attr(data-tip);position:absolute;z-index:5;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);
+  background:var(--ink);color:var(--surface);font-size:12px;line-height:1.35;padding:6px 9px;border-radius:6px;
+  width:max-content;max-width:260px;white-space:normal;pointer-events:none}
+.rank .row[data-tip]:hover::after{left:auto}
+[data-tip]:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+
+/* bullet */
+.bullet{position:relative;height:18px;border-left:1px solid var(--axis);margin:10px 0 4px}
+.bullet b{display:block;height:100%;background:var(--s1);border-radius:0 4px 4px 0}
+.bullet em{position:absolute;top:-5px;bottom:-5px;width:2px;background:var(--ink)}
+.bullet-l{display:flex;justify-content:space-between;font-size:12px;color:var(--ink2)}
+
+/* intervalli di risparmio */
+.rng{position:relative;height:16px;border-left:1px solid var(--axis)}
+.rng b{position:absolute;top:0;bottom:0;left:0;background:var(--s3);border-radius:0 0 0 0}
+.rng i{position:absolute;top:0;bottom:0;background:var(--s3);opacity:.35;border-radius:0 4px 4px 0}
+.rng.p b{border-radius:0 4px 4px 0}
+
+/* tabelle */
+.tw{overflow-x:auto;border:1px solid var(--ring);border-radius:12px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--grid)}
+tr:last-child td{border-bottom:0}
+thead th{font-size:13px;font-weight:600;border-bottom:1px solid var(--axis);position:sticky;top:0;background:var(--surface)}
+th.r1,th.r2,th.r3{border-top:4px solid transparent}
+th.c1{border-top:4px solid var(--s1)}th.c2{border-top:4px solid var(--s2)}th.c3{border-top:4px solid var(--s3)}
+td.k{font-weight:600;width:19%}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.chip::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--ink2);display:inline-block}
+.chip.ok::before{background:var(--good)}.chip.mid::before{background:var(--warn)}.chip.hi::before{background:var(--crit)}
+.chip.s1::before{background:var(--s1)}.chip.s2::before{background:var(--s2)}.chip.s3::before{background:var(--s3)}
+.win{background:color-mix(in srgb,var(--s3) 10%,transparent)}
+.arrow{color:var(--ink2);padding:0 6px}
+.good{color:var(--good-text);font-weight:600}
+
+/* schema perimetro */
+.split{display:grid;grid-template-columns:1fr 64px 1fr;gap:0;align-items:stretch;margin-top:12px}
+.split .box{border:1px solid var(--ring);border-top:4px solid var(--s3);border-radius:10px;padding:16px;background:var(--surface)}
+.split .box.b{border-top-color:var(--s1)}
+.split .mid{display:flex;align-items:center;justify-content:center;color:var(--ink2);font-size:26px}
+.split ul{margin:8px 0 0;padding-left:18px;font-size:14px}
+@media (max-width:700px){.split{grid-template-columns:1fr}.split .mid{padding:6px 0;transform:rotate(90deg)}}
+
+/* sequenza */
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;counter-reset:s;margin-top:12px}
+.step{border:1px solid var(--ring);border-radius:10px;padding:14px 16px;background:var(--surface);position:relative}
+.step::before{counter-increment:s;content:counter(s);display:inline-flex;width:26px;height:26px;border-radius:50%;
+  background:var(--s3);color:#0b0b0b;font-weight:700;font-size:14px;align-items:center;justify-content:center;margin-bottom:8px}
+.step h3{font-size:15px}.step p{font-size:14px;margin:4px 0 0}
+details{margin-top:10px}
+summary{cursor:pointer;color:var(--ink2);font-size:13px}
+details table{margin-top:8px}
+.dec ol{margin:8px 0 0;padding-left:20px}.dec li{margin:8px 0}
+footer{margin-top:56px;color:var(--ink2);font-size:13px;border-top:1px solid var(--grid);padding-top:16px}
+code{font-size:.92em;overflow-wrap:anywhere;word-break:break-word}
+p,li,.note,.cap{overflow-wrap:anywhere}
+/* tabelle su telefono: larghezza minima leggibile, scorrimento laterale con ombra, colonna chiave ferma */
+.tw table{min-width:660px}
+details .tw table{min-width:0}
+.tw{background:
+  linear-gradient(to right,var(--surface) 30%,transparent) left center/40px 100% no-repeat local,
+  linear-gradient(to left,var(--surface) 30%,transparent) right center/40px 100% no-repeat local,
+  radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.22),transparent) left center/12px 100% no-repeat scroll,
+  radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.22),transparent) right center/12px 100% no-repeat scroll,
+  var(--surface)}
+td.k{position:sticky;left:0;background:var(--surface);min-width:120px;z-index:1}
+@media (min-width:900px){.tw table{min-width:0}td.k{position:static}}
+
+/* mappa mentale: 3 colonne su schermo largo, albero verticale su telefono */
+.mm{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,240px) minmax(0,1fr);align-items:center;margin-top:16px}
+.mm-side{position:relative;display:flex;flex-direction:column;gap:12px}
+.mm-l::after,.mm-r::after{content:"";position:absolute;top:24px;bottom:24px;border-left:2px solid var(--axis)}
+.mm-l::after{right:0}.mm-r::after{left:0}
+.br{--c:var(--ink2);position:relative;background:var(--surface);border:1px solid var(--ring);border-top:4px solid var(--c);border-radius:10px;padding:10px 14px 12px}
+.br.s1{--c:var(--s1)}.br.s2{--c:var(--s2)}.br.s3{--c:var(--s3)}
+.br h3{font-size:15px;margin:0 0 4px}
+.br ul{margin:0;padding-left:16px;font-size:13.5px;line-height:1.4}
+.br li{margin:2px 0}
+.mm-l .br{margin-right:30px}.mm-r .br{margin-left:30px}
+.mm-l .br::after,.mm-r .br::before{content:"";position:absolute;top:50%;width:30px;border-top:2px solid var(--c)}
+.mm-l .br::after{left:100%}.mm-r .br::before{right:100%}
+.core{background:var(--ink);color:var(--surface);border-radius:14px;padding:18px 14px;text-align:center;margin:0 -1px}
+.core small,.core span{display:block;font-size:12px;opacity:.85}
+.core b{display:block;font-size:20px;line-height:1.2;margin:6px 0}
+@media (max-width:760px){
+  .mm{grid-template-columns:minmax(0,1fr)}
+  .mm-core{order:-1;margin-bottom:12px}
+  .mm-side{margin-left:10px;padding-left:16px;border-left:2px solid var(--axis)}
+  .mm-l::after,.mm-r::after{display:none}
+  .mm-l .br,.mm-r .br{margin:0}
+  .mm-l .br::after{display:none}
+  .mm-l .br::before,.mm-r .br::before{content:"";position:absolute;top:50%;right:100%;left:auto;width:16px;border-top:2px solid var(--c)}
+  .mm-r{margin-top:12px}
+}
+@media print{
+  body{background:#fff} .card,.tw,.step,.box,.br{break-inside:avoid}
+  [data-tip]::after{display:none!important} nav.toc{display:none}
+}
+@media (forced-colors:active){.rank .t b,.cols .c b,.rng b,.rng i,.bullet b,.seg i{forced-color-adjust:none;border:1px solid CanvasText}}
+
+/* colonne a coppia: due serie affiancate (vecchia query, CLI) */
+.pair{display:flex;align-items:flex-end;justify-content:center;gap:2px;height:100%;width:100%}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Audit bug Paperclip — 16/12/2026 notte</h1>
+  <p class="sub">Per Eros · 16/12/2026 · perimetro: modifiche applicate (vedi «Cosa è stato modificato»). Finestra delle misure: 07/12 → 16/12, fino alle 21:35.</p>
+  <div class="tags">
+    <span class="tag"><b>MISURATO</b> letto da DB, log o file</span>
+    <span class="tag"><b>STIMA</b> calcolo su dati misurati</span>
+    <span class="tag"><b>RICERCA</b> fonte web con URL</span>
+    <span class="tag"><b>IPOTESI</b> non provata</span>
+  </div>
+  <nav class="toc" aria-label="Indice"><a href="#mappa">Mappa mentale</a><a href="#numeri">Numeri</a><a href="#grafici">Grafici</a><a href="#confronto">Prima e dopo</a><a href="#bug">Bug</a><a href="#proposta">Modifiche</a><a href="#decidi">Decisioni</a></nav>
+</header>
+
+<!-- 1. VERDETTO -->
+<section class="card verdict" aria-labelledby="verdetto">
+  <div>
+    <p class="q" id="verdetto">Il costo Paperclip di 77 $/h è reale?</p>
+    <p class="big">No.</p>
+    <p>Le query dei costi usavano il listino Opus 4 (15/75 $/M) invece del 5.5 (4/20). I costi risultavano circa 3 volte più alti. Il 16/12 costa 20-22 $/h.</p>
+    <ul><li>Il bug più grave: ogni risveglio scartato fa ripartire un retry (A1, critico, mitigato).</li><li>Decisioni per Eros: 5, in fondo.</li></ul>
+  </div>
+  <div class="grid">
+    <div class="stat"><div class="v">77,1 → 22,4 $/h</div><div class="l">16/12 15:18-19:55: vecchia query → CLI costUsd</div><div class="e">MISURATO · query e costUsd della CLI</div></div>
+    <div class="stat"><div class="v">42 bug</div><div class="l">in aree A, B, C, E, più 8 minori e il registro KRE-24731</div><div class="e">MISURATO · fatti-report.md</div></div>
+    <div class="stat"><div class="v">2,2 M token</div><div class="l">retry da 14 run scartati, dalle 19:55</div><div class="e">MISURATO · log dei run</div></div>
+  </div>
+</section>
+
+<!-- 2. MAPPA MENTALE -->
+<section id="mappa">
+  <h2>Mappa mentale</h2>
+  <p class="sub">Tutto il report in una schermata.</p>
+  <div class="mm">
+    <div class="mm-side mm-l">
+      <div class="br s1"><h3>A · Patch filtro (13)</h3><ul><li>Scarto = retry del core (A1, critico)</li><li>Filtro corretto, 0 errori dopo il riavvio</li></ul></div>
+      <div class="br s1"><h3>B · Strumenti (13)</h3><ul><li>Controllo 08:20: 181 → 7 casi</li><li>Sentinella: errore DB silenzioso</li></ul></div>
+      <div class="br s1"><h3>C · Query costi (6 + 8 minori)</h3><ul><li>Listino Opus 4 invece del 5.5: circa 3 volte</li><li>Obiettivo 20-30 $/h da rivedere</li></ul></div>
+    </div>
+    <div class="mm-core"><div class="core"><small>Costi e bug Paperclip 16/12</small><b>Costo reale: 20-22 $/h</b><span>42 bug · 5 decisioni a Eros</span></div></div>
+    <div class="mm-side mm-r">
+      <div class="br s2"><h3>D · Registro KRE-24731</h3><ul><li>Parziale: difetti 2 e 7 risolti</li><li>Passato a WebDeveloper</li></ul></div>
+      <div class="br s2"><h3>E · Config agenti (10)</h3><ul><li>Coda 03:00 toglieva la sezione video (E1)</li><li>Modelli Opus: decide Eros</li></ul></div>
+      <div class="br s3"><h3>Proposta</h3><ul><li>Obiettivo costi 9-13 $/h</li><li>Prova avvio leggero, timeout 45 min</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3. TESSERE -->
+<section id="numeri">
+  <h2>Il quadro in numeri</h2>
+  <div class="grid g4">
+    <div class="card stat"><div class="v">181 → 7</div><div class="l">casi del controllo 08:20</div><div class="e">MISURATO · B1</div><div class="bar"><i style="width:4%"></i></div></div>
+    <div class="card stat"><div class="v">292</div><div class="l">falsi «nessuna azione» in 3 giorni</div><div class="e">MISURATO · A5</div></div>
+    <div class="card stat"><div class="v">101 su 310</div><div class="l">righe doppie nel log</div><div class="e">MISURATO · A9</div><div class="bar"><i style="width:33%"></i></div></div>
+    <div class="card stat"><div class="v">9-13 $/h</div><div class="l">obiettivo proposto, al posto di 20-30</div><div class="e">STIMA · livello 07-09/12 col listino 5.5</div></div>
+  </div>
+</section>
+
+<!-- 4. GRAFICI -->
+<section id="grafici">
+  <h2>Grafici</h2>
+  <div class="grid g2">
+    <div class="card">
+      <h3>Bug per area</h3>
+      <p class="cap">Voci elencate per area (A, B, C, E). Le 8 minori C7-C14 e il registro D sono fuori.</p>
+      <div class="rank" role="list">
+        <div class="row" role="listitem" tabindex="0" data-tip="Patch filtro e avvio leggero"><div class="n">A · Patch filtro</div><div class="t"><b style="width:100%"></b><span>13</span></div></div>
+        <div class="row" role="listitem" tabindex="0" data-tip="Strumenti: controllo, sentinella, Telegram"><div class="n">B · Strumenti</div><div class="t"><b style="width:100%"></b><span>13</span></div></div>
+        <div class="row" role="listitem" tabindex="0" data-tip="Query costi: C1-C6"><div class="n">C · Query costi</div><div class="t"><b style="width:46.2%"></b><span>6</span></div></div>
+        <div class="row" role="listitem" tabindex="0" data-tip="Config agenti"><div class="n">E · Config agenti</div><div class="t"><b style="width:76.9%"></b><span>10</span></div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Bug per gravità</h3>
+      <p class="cap">40 voci con gravità (A, B, C1-C6, E). Esclusi: password DB e timer, senza gravità nel fatto.</p>
+      <div class="rank" role="list">
+        <div class="row" role="listitem" tabindex="0" data-tip="Medio"><div class="n">Medio</div><div class="t"><b style="width:100%"></b><span>18</span></div></div>
+        <div class="row" role="listitem" tabindex="0" data-tip="Alto"><div class="n">Alto</div><div class="t"><b style="width:61.1%"></b><span>11</span></div></div>
+        <div class="row" role="listitem" tabindex="0" data-tip="Basso"><div class="n">Basso</div><div class="t"><b style="width:44.4%"></b><span>8</span></div></div>
+        <div class="row" role="listitem" tabindex="0" data-tip="Critico"><div class="n">Critico</div><div class="t"><b style="width:16.7%"></b><span>3</span></div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>$/h per giorno: vecchia query contro CLI</h3>
+      <p class="cap">Asse da zero, 0 a 120 $/h. 16a = 15:18-19:55, 16b = 19:55-21:35.</p>
+      <div class="legend"><span><i style="background:var(--s1)"></i>Vecchia query (listino Opus 4)</span><span><i style="background:var(--s2)"></i>CLI costUsd</span></div>
+      <div class="cols" role="img" aria-label="Colonne per giorno. Vecchia query: 31,9 22,2 19,4 50,4 49,9 68,4 103,6 77,1 57,6. CLI: 12,7 9,2 9,5 15,0 14,8 24,6 37,5 22,4 20,6.">
+        <div class="gl" style="bottom:100%"><i>120</i></div><div class="gl" style="bottom:50%"><i>60</i></div>
+        <div class="bars">
+          <div class="c" tabindex="0" data-tip="07/12: vecchia 31,9 · CLI 12,7"><div class="pair"><b style="height:26.6%;width:12px"></b><b style="height:10.6%;width:12px;background:var(--s2)"></b></div></div>
+          <div class="c" tabindex="0" data-tip="08/12: vecchia 22,2 · CLI 9,2"><div class="pair"><b style="height:18.5%;width:12px"></b><b style="height:7.7%;width:12px;background:var(--s2)"></b></div></div>
+          <div class="c" tabindex="0" data-tip="09/12: vecchia 19,4 · CLI 9,5"><div class="pair"><b style="height:16.2%;width:12px"></b><b style="height:7.9%;width:12px;background:var(--s2)"></b></div></div>
+          <div class="c" tabindex="0" data-tip="10/12: vecchia 50,4 · CLI 15,0"><div class="pair"><b style="height:42%;width:12px"></b><b style="height:12.5%;width:12px;background:var(--s2)"></b></div></div>
+          <div class="c" tabindex="0" data-tip="11/12: vecchia 49,9 · CLI 14,8"><div class="pair"><b style="height:41.6%;width:12px"></b><b style="height:12.3%;width:12px;background:var(--s2)"></b></div></div>
+          <div class="c" tabindex="0" data-tip="12/12: vecchia 68,4 · CLI 24,6"><div class="pair"><b style="height:57%;width:12px"></b><b style="height:20.5%;width:12px;background:var(--s2)"></b></div></div>
+          <div class="c" tabindex="0" data-tip="13/12: vecchia 103,6 · CLI 37,5"><div class="pair"><b style="height:86.3%;width:12px"></b><b style="height:31.3%;width:12px;background:var(--s2)"></b></div></div>
+          <div class="c" tabindex="0" data-tip="16a: vecchia 77,1 · CLI 22,4"><div class="pair"><b style="height:64.3%;width:12px"></b><b style="height:18.7%;width:12px;background:var(--s2)"></b></div></div>
+          <div class="c" tabindex="0" data-tip="16b: vecchia 57,6 · CLI 20,6"><div class="pair"><b style="height:48%;width:12px"></b><b style="height:17.2%;width:12px;background:var(--s2)"></b></div></div>
+        </div>
+      </div>
+      <div class="axisx"><span>07/12</span><span>08/12</span><span>09/12</span><span>10/12</span><span>11/12</span><span>12/12</span><span>13/12</span><span>16a</span><span>16b</span></div>
+      <details><summary>Vedi come tabella</summary><div class="tw"><table>
+        <thead><tr><th>Giorno</th><th class="num">Vecchia query</th><th class="num">Listino 5.5</th><th class="num">CLI costUsd</th></tr></thead>
+        <tbody>
+          <tr><td>07/12</td><td class="num">31,9</td><td class="num">12,5</td><td class="num">12,7</td></tr>
+          <tr><td>08/12</td><td class="num">22,2</td><td class="num">9,1</td><td class="num">9,2</td></tr>
+          <tr><td>09/12</td><td class="num">19,4</td><td class="num">6,2</td><td class="num">9,5</td></tr>
+          <tr><td>10/12</td><td class="num">50,4</td><td class="num">14,3</td><td class="num">15,0</td></tr>
+          <tr><td>11/12</td><td class="num">49,9</td><td class="num">14,4</td><td class="num">14,8</td></tr>
+          <tr><td>12/12</td><td class="num">68,4</td><td class="num">23,5</td><td class="num">24,6</td></tr>
+          <tr><td>13/12</td><td class="num">103,6</td><td class="num">31,5</td><td class="num">37,5</td></tr>
+          <tr><td>16/12 15:18-19:55</td><td class="num">77,1</td><td class="num">19,6</td><td class="num">22,4</td></tr>
+          <tr><td>16/12 19:55-21:35</td><td class="num">57,6</td><td class="num">15,8</td><td class="num">20,6</td></tr>
+        </tbody>
+      </table></div></details>
+    </div>
+    <div class="card">
+      <h3>Costo 16/12 contro obiettivo ($/h)</h3>
+      <p class="cap">Scala 0-25 $/h. Il marcatore è a 13, limite alto dell'obiettivo 9-13.</p>
+      <div class="bullet" role="img" aria-label="Costo CLI 22,4 $/h contro obiettivo 9-13 $/h"><b style="width:89.6%"></b><em style="left:52%"></em></div>
+      <div class="bullet-l"><span>0</span><span><b style="color:var(--ink)">22,4</b> oggi (CLI)</span><span>obiettivo 9-13</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5. PRIMA E DOPO -->
+<section id="confronto">
+  <h2>Prima e dopo</h2>
+  <div class="tw"><table>
+    <thead><tr><th>Indicatore</th><th class="num">Prima</th><th></th><th class="num">Dopo</th><th>Fonte</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Controllo 08:20, casi</td><td class="num">181</td><td class="arrow">→</td><td class="num good">7</td><td>B1</td></tr>
+      <tr><td class="k">Costo 16/12 15:18-19:55, $/h</td><td class="num">77,1 (vecchia query)</td><td class="arrow">→</td><td class="num good">22,4 (CLI)</td><td>C1, costUsd</td></tr>
+      <tr><td class="k">Password DB</td><td>in chiaro in 3 posti</td><td class="arrow">→</td><td class="good">nel secret paperclip-db</td><td>corretto</td></tr>
+      <tr><td class="k">Avviso Telegram oltre 6 righe</td><td>rifiutato e segnato come inviato</td><td class="arrow">→</td><td class="good">corretto, invio reale non provato</td><td>B7</td></tr>
+      <tr><td class="k">Riavvio Paperclip</td><td>anche se la patch fallisce</td><td class="arrow">→</td><td class="good">solo patch riuscita e 0 run attivi</td><td>B8</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 6. BUG -->
+<section id="bug">
+  <h2>Tutti i bug</h2>
+  <p class="cap">Gravità e stato come nel fatto. Stati: ✔ corretto · ◐ mitigato o parziale · ● da decidere Eros · ○ non corretto · ℹ informativo.</p>
+  <div class="tw"><table>
+    <thead><tr><th>ID</th><th>Area</th><th>Gravità</th><th>Cosa</th><th>Stato</th></tr></thead>
+    <tbody>
+      <tr><td class="k">A1</td><td>A · Patch</td><td><span class="chip hi">critico</span></td><td>Ogni risveglio scartato fa ripartire un retry del core: 14 run scartati, 2,2 M token dalle 19:55</td><td>◐ mitigato, causa nel core non isolata</td></tr>
+      <tr><td class="k">A2</td><td>A · Patch</td><td><span class="chip mid">alto</span></td><td>Risvegli chiesti da utente scartati</td><td>✔ corretto</td></tr>
+      <tr><td class="k">A3</td><td>A · Patch</td><td><span class="chip mid">alto</span></td><td>Promoted perde la reason originale</td><td>◐ mitigato via config</td></tr>
+      <tr><td class="k">A4</td><td>A · Patch</td><td><span class="chip mid">alto</span></td><td>Commenti umani durante il run ignorati</td><td>✔ corretto</td></tr>
+      <tr><td class="k">A5</td><td>A · Patch</td><td><span class="chip">medio</span></td><td>Regex «nessuna azione» non ancorata: 292 falsi in 3 giorni</td><td>✔ corretto</td></tr>
+      <tr><td class="k">A6</td><td>A · Patch</td><td><span class="chip">medio</span></td><td>Monitor e risvegli scartati senza scadenza</td><td>✔ corretto (6 h)</td></tr>
+      <tr><td class="k">A7</td><td>A · Patch</td><td><span class="chip">medio</span></td><td>Run cancellato dal filtro preso come ultimo run</td><td>✔ corretto</td></tr>
+      <tr><td class="k">A8</td><td>A · Patch</td><td><span class="chip">medio</span></td><td>Regola Attesa annulla Passo: solleciti e DIFETTO BLOCCANTE scartati</td><td>✔ corretto</td></tr>
+      <tr><td class="k">A9</td><td>A · Patch</td><td><span class="chip">basso</span></td><td>Righe doppie nel log: 101 su 310</td><td>✔ corretto</td></tr>
+      <tr><td class="k">A10</td><td>A · Patch</td><td><span class="chip">basso</span></td><td>PK_AVVIO_LEGGERO_MESSAGGI ignorato</td><td>✔ corretto</td></tr>
+      <tr><td class="k">A11</td><td>A · Patch</td><td><span class="chip">medio</span></td><td>Storico ridotto ma il prompt dice «completo»</td><td>✔ corretto</td></tr>
+      <tr><td class="k">A12</td><td>A · Patch</td><td><span class="chip">basso</span></td><td>Patch non registrate nel verificatore</td><td>✔ corretto (08 rigenerata, 09 nuova)</td></tr>
+      <tr><td class="k">A13</td><td>A · Patch</td><td><span class="chip">basso</span></td><td>Log senza rotazione</td><td>✔ corretto (50 MB)</td></tr>
+      <tr><td class="k">B1</td><td>B · Strumenti</td><td><span class="chip mid">alto</span></td><td>Controllo 08:20: 181 casi, quasi tutti falsi (99 su ticket done)</td><td>✔ corretto → 7 casi</td></tr>
+      <tr><td class="k">B2</td><td>B · Strumenti</td><td><span class="chip mid">alto</span></td><td>Ticket duplicati</td><td>✔ corretto (un ticket al giorno)</td></tr>
+      <tr><td class="k">B3</td><td>B · Strumenti</td><td><span class="chip">medio</span></td><td>Ticket del controllo controlla se stesso</td><td>✔ corretto</td></tr>
+      <tr><td class="k">B4</td><td>B · Strumenti</td><td><span class="chip">medio</span></td><td>API limitata a 1000</td><td>✔ corretto (query DB)</td></tr>
+      <tr><td class="k">B5</td><td>B · Strumenti</td><td><span class="chip">basso</span></td><td>Stato scheduled_retry</td><td>✔ corretto</td></tr>
+      <tr><td class="k">B6</td><td>B · Strumenti</td><td><span class="chip mid">alto</span></td><td>Sentinella: errore DB silenzioso</td><td>✔ corretto (problema «alta» db_irraggiungibile)</td></tr>
+      <tr><td class="k">B7</td><td>B · Strumenti</td><td><span class="chip mid">alto</span></td><td>Avviso Telegram oltre 6 righe rifiutato (15/12) e segnato come inviato</td><td>✔ corretto, invio reale non provato</td></tr>
+      <tr><td class="k">B8</td><td>B · Strumenti</td><td><span class="chip mid">alto</span></td><td>Riavvio Paperclip anche se la patch fallisce</td><td>✔ corretto (solo patch riuscita e 0 run attivi)</td></tr>
+      <tr><td class="k">B9</td><td>B · Strumenti</td><td><span class="chip">medio</span></td><td>Timeout riavvio 120 s</td><td>✔ corretto (360 s)</td></tr>
+      <tr><td class="k">B10</td><td>B · Strumenti</td><td><span class="chip">medio</span></td><td>Patch 16/12 non sorvegliate</td><td>✔ corretto (controllo in lettura)</td></tr>
+      <tr><td class="k">B11</td><td>B · Strumenti</td><td><span class="chip">medio</span></td><td>Patch 16/12 non sorvegliate (seconda voce)</td><td>✔ corretto (controllo in lettura)</td></tr>
+      <tr><td class="k">B12</td><td>B · Strumenti</td><td><span class="chip">non indicata</span></td><td>Password DB in chiaro in 3 posti</td><td>✔ corretto (secret paperclip-db)</td></tr>
+      <tr><td class="k">B13</td><td>B · Strumenti</td><td><span class="chip">non indicata</span></td><td>Timer controllo senza Persistent</td><td>✔ corretto</td></tr>
+      <tr><td class="k">C1</td><td>C · Query costi</td><td><span class="chip hi">critico</span></td><td>Listino Opus 4/Sonnet 4 invece del 5.5</td><td>✔ corretto in confronto2.sql, prove-agenti.sql, prices.json</td></tr>
+      <tr><td class="k">C2</td><td>C · Query costi</td><td><span class="chip mid">alto</span></td><td>Cache Opus 1h (8 $/M) non distinta</td><td>✔ corretto (6,64 $/M misto)</td></tr>
+      <tr><td class="k">C3</td><td>C · Query costi</td><td><span class="chip mid">alto</span></td><td>Base 29,2/25,6 $/h era la finestra 15:18-19:55; col listino giusto 5,8 e 5,3</td><td>✔ corretto</td></tr>
+      <tr><td class="k">C4</td><td>C · Query costi</td><td><span class="chip">medio</span></td><td>Obiettivo 20-30 $/h espresso col listino sbagliato: quello vero ≈ 9-13 $/h</td><td>● da decidere Eros</td></tr>
+      <tr><td class="k">C5</td><td>C · Query costi</td><td><span class="chip">medio</span></td><td>Run a zero token nelle medie</td><td>✔ corretto</td></tr>
+      <tr><td class="k">C6</td><td>C · Query costi</td><td><span class="chip">medio</span></td><td>Giornata in corso divisa per 24 h</td><td>✔ corretto</td></tr>
+      <tr><td class="k">C7-C14</td><td>C · minori</td><td><span class="chip">basso</span></td><td>Script di analisi storici: 8 voci separate, fuori dai 42</td><td>○ non corretti (solo analisi passate)</td></tr>
+      <tr><td class="k">D</td><td>D · Registro</td><td><span class="chip">non indicata</span></td><td>Registro KRE-24731: difetti 2 e 7 risolti, 1-3-5-6-8 parziali, 4 no (246 su 255 «consegnato»). Fable RESPINTO T6</td><td>◐ passato a WebDeveloper, non corretto da me</td></tr>
+      <tr><td class="k">E1</td><td>E · Config</td><td><span class="chip hi">critico</span></td><td>Alle 03:00 la coda notturna toglieva la sezione «Economia dei run video»</td><td>✔ corretto nei .prossima</td></tr>
+      <tr><td class="k">E2</td><td>E · Config</td><td><span class="chip mid">alto</span></td><td>CLAUDE.md permetteva in_review; 83 AGENTS.md lo vietano</td><td>✔ corretto</td></tr>
+      <tr><td class="k">E3</td><td>E · Config</td><td><span class="chip">medio</span></td><td>AGENTS.md video dicevano Opus e «claude-opus-5-5»</td><td>✔ corretto nei .prossima (attivi alle 03:00)</td></tr>
+      <tr><td class="k">E4</td><td>E · Config</td><td><span class="chip">medio</span></td><td>«Lascia in_progress» contro regola 1</td><td>✔ corretto (figlio «prossimo:»)</td></tr>
+      <tr><td class="k">E5</td><td>E · Config</td><td><span class="chip">medio</span></td><td>Soglia 300K misura somma turni, non contesto</td><td>ℹ informativo</td></tr>
+      <tr><td class="k">E6</td><td>E · Config</td><td><span class="chip">medio</span></td><td>Medico senza modello fisso, gira su Opus</td><td>● da decidere Eros</td></tr>
+      <tr><td class="k">E7</td><td>E · Config</td><td><span class="chip">medio</span></td><td>Timeout 45 min: 20 run VideoEditor oltre 45 min nell'ultima settimana</td><td>● da decidere Eros</td></tr>
+      <tr><td class="k">E8</td><td>E · Config</td><td><span class="chip">basso</span></td><td>Backup config video con env oscurati</td><td>○ usare revisioni 4faaafdd / 1f90e138</td></tr>
+      <tr><td class="k">E9</td><td>E · Config</td><td><span class="chip">basso</span></td><td>Regole operative solo nel dettaglio, percorso relativo</td><td>✔ corretto (percorso assoluto + 3 righe)</td></tr>
+      <tr><td class="k">E10</td><td>E · Config</td><td><span class="chip">basso</span></td><td>ContentCreator e ContentExec su Opus</td><td>● da decidere Eros</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 7. PROPOSTA -->
+<section id="proposta">
+  <h2>Cosa è stato modificato</h2>
+  <div class="split">
+    <div class="box"><h3>Modificato</h3><ul><li>Patch filtro e avvio leggero (dist Paperclip)</li><li>Query costi e prices.json (Opus e Sonnet)</li><li>Controllo 08:20 e sentinella</li><li>Config agenti (.prossima, CLAUDE.md, AGENTS.md)</li><li>Password DB e timer di controllo</li></ul></div>
+    <div class="mid" aria-hidden="true">⇄</div>
+    <div class="box b"><h3>Non toccato</h3><ul><li>prices.json per Haiku 5.5 e Fable (invariato)</li><li>Registro KRE-24731 (lo sta lavorando WebDeveloper)</li><li>Script storici C7-C14 (non corretti)</li></ul></div>
+  </div>
+  <div class="steps">
+    <div class="step"><h3>Riavvio</h3><p>Paperclip alle 21:40:45, con 0 run attivi. API 200, 0 errori pk-filtro dopo l'avvio, drop-in 80 attivo senza promoted e disposition_repair.</p></div>
+    <div class="step"><h3>Commit</h3><p>PaperClip d41dc4e453 (push), ~/.claude 0f048f3 e bf8d365, paperclip-patch a01f020, token-ledger 6263600.</p></div>
+    <div class="step"><h3>Registro</h3><p>Commento del 16/12 a WebDeveloper sul ticket. Non corretto da me.</p></div>
+  </div>
+</section>
+
+<!-- 8. DECISIONI E NON VERIFICATO -->
+<section id="decidi">
+  <h2>Decisioni per Eros</h2>
+  <div class="card dec"><ol>
+    <li><b>Obiettivo costi:</b> 9-13 $/h (livello 07-09/12 col listino giusto) invece di 20-30?</li>
+    <li><b>Avvio leggero</b> (Sabrina, Greta, Medico): dati insufficienti. Lo valutiamo il 17/12 sera?</li>
+    <li><b>Video Sonnet e timeout 45 min:</b> accetti il rischio su render lunghi (E7)?</li>
+    <li><b>Modelli Opus:</b> Medico (E6), ContentCreator e ContentExec (E10) restano su Opus?</li>
+    <li><b>Retry dopo scarto (A1):</b> indaghiamo la causa nel core o teniamo la mitigazione?</li>
+  </ol></div>
+  <div class="card" style="margin-top:16px"><h3>Cosa NON è verificato</h3><ul style="margin:8px 0 0;padding-left:18px;font-size:14px">
+    <li><b>Prezzi Haiku 5.5 e Fable:</b> dati CLI ambigui, prices.json lasciato invariato.</li>
+    <li><b>Telegram e controllo 08:20:</b> invio reale della sentinella nuova e creazione ticket non provati (il controllo gira alle 08:20).</li>
+    <li><b>Applicazione dei .prossima alle 03:00:</b> solo dry-run OK.</li>
+    <li><b>Causa esatta del retry nel core</b> dopo la cancellazione: non isolata.</li>
+  </ul></div>
+</section>
+
+<footer><p><b>Fonti.</b> /mnt/nvme2/projects/Progetti/PaperClip/sviluppo/pk-ops/analisi-token-20261216/audit-bug-20261216/fatti-report.md (fonte unica dei numeri). Dettagli in: A-patch-dist.md, B-strumenti.md, C-query-costi.md, D-registro-kre24731.md, E-config-agenti.md, A-correzioni.diff, B-correzioni.diff. Script: script/confronto2.sql, script/prove-agenti.sql. Costi: query su listino 5.5 e costUsd della CLI.</p></footer>
+</div>
+</body>
+</html>
