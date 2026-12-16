@@ -1,9 +1,11 @@
 # Project Global TOD — PaperClip
 
-**Main HEAD**: a56213185b · **Branch**: upgrade/upstream-sync · **Updated**: 2026-12-16 21:00
+**Main HEAD**: 2763e3229e · **Branch**: upgrade/upstream-sync · **Updated**: 2026-12-16 23:01
 
 ## ✅ Done (ultimi 30, evidence-gated)
 
+- TOKEN-16-12-SERA (2026-12-16 23:00): audit 42 bug corretto (`d41dc4e453`, `9d59ce95a3`, `2763e3229e`); fix A1 scarti filtro + avvio leggero a tutti (paperclip-patch `75fcd1c`), prova Haiku routine (`dc606c0`), riavvio 22:28:25; token/h −40% (27,1 M contro 45,5 M); SDK agenti 0.3.350; agente VerificatoreFable + timer innesco-fable → checkpoint CP_20261216_2301.md
+- SENTINELLA-PASSWORD (`bf8d365`, `0f048f3` ~/.claude, 2026-12-16): password DB via `secret run paperclip-db`
 - TOKEN-16-12 (2026-12-16, patch al dist e config, nessun commit: le patch stanno fuori dal repo): filtro «nessuna azione» + `issue_execution_promoted`; `~/.paperclip/CLAUDE.md` da 20.296 a 9.306 byte; controllo-stato-fine-run alle 08:20; VideoEditor/MotionDesigner su Sonnet con timeout 2700 e regole nuove in AGENTS.md; avvio leggero + soglia 300K su Sabrina/Greta/Medico (prova). Riavvio 19:55:10 → progetti/PaperClip/sessioni/2026-12-16-ottimizzazione-token-filtro-avvio-leggero-agenti-video.md
 
 - SPRECHI-5-CORREZIONI (2026-12-14): attese cliente `3da09efad` + dispatcher `99e09aa`; blocchi una volta `32d8136` ~/.claude; breakpoint cache router `680a9e0`; Boss senza eco (AGENTS.md); risvegli lenti 5 min `3da09efad`. Paperclip riavviato 11:22:27 → progetti/PaperClip/sessioni/2026-12-14-sprechi-flusso-agenti-cinque-correzioni-misura.md
@@ -43,10 +45,11 @@
 ## ⬜ Backlog (in ordine di priorità)
 
 - TOKEN-CONFRONTO-17-12 (P1, sera del 17/12): giornata intera contro 07-13/12, più esito delle prove avvio leggero e agenti video.
-  Comando: `bash sviluppo/pk-ops/analisi-token-20261216/script/pq.sh -A -F ' | ' -f sviluppo/pk-ops/analisi-token-20261216/script/confronto2.sql` (aggiungere la riga del 17/12)
+  Comando: `cd sviluppo/pk-ops/analisi-token-20261216/script && bash pq.sh -A -F ' | ' -f token.sql` (in TOKEN, non in dollari: aggiungere la finestra del 17/12)
   Done when: tabella consegnata a Eros, decisione su estensione o ritorno indietro delle prove.
-- REGISTRO-KRE-24731 (P1): seguire WebDeveloper. Fable si lancia dalla sessione a ogni «PRONTO PER FABLE: Tn».
-- SENTINELLA-PASSWORD (P2): password del DB in chiaro in `~/.claude/scripts/sentinella-token.py` → `secret run paperclip-db`.
+- REGISTRO-KRE-24731 (P1): verdetto «FABLE: RESPINTO T6» pubblicato il 16/12 alle 23:10. Far decidere a Eros D5/D6 (raccomandazioni in `sviluppo/pk-ops/analisi-token-20261216/audit-bug-20261216/F-fable-t6-giro2.md`). Il giro 3 lo verifica VerificatoreFable in automatico.
+  Done when: commento «FABLE: … T6» su KRE-24731.
+- API-FABLE-DA-CLAUDE (P2): Eros ha chiesto «API per usare VerificatoreFable da Claude», ma la forma non è chiarita (comando, MCP o HTTP). Chiedere a Eros.
 - FALLITI-TOKEN-SCADUTO (P2): rimedi da `sviluppo/pk-ops/analisi-token-20261216/analisi-run-falliti.md`, da decidere con Eros.
 - MONITOR-VIA-SCRIPT (P3): punto 1 del piano del 16/12, non costruito.
 
