@@ -114,10 +114,26 @@ export function pkDecidiFiltro(fatti) {
     return { scarta: true, motivo: "nessuna novità dall'ultimo run concluso" };
 }
 
+// Ultima decisione registrata per runId: la stessa decisione ripetuta a ogni giro di valutazione non si riscrive.
+// Tetto: oltre PK_FILTRO_REGISTRO_MAX_VOCI si eliminano le voci piu' vecchie (ordine di inserimento della Map).
+export const PK_FILTRO_REGISTRO_MAX_VOCI = 5000;
+const pkUltimaDecisionePerRun = new Map();
+function pkMemorizzaDecisione(runId, firma) {
+    pkUltimaDecisionePerRun.delete(runId);
+    pkUltimaDecisionePerRun.set(runId, firma);
+    while (pkUltimaDecisionePerRun.size > PK_FILTRO_REGISTRO_MAX_VOCI) {
+        pkUltimaDecisionePerRun.delete(pkUltimaDecisionePerRun.keys().next().value);
+    }
+}
+
 export async function pkRegistraFiltro(record) {
     try {
+        const firma = JSON.stringify([record.motivo, record.scartato]);
+        if (pkUltimaDecisionePerRun.get(record.runId) === firma)
+            return;
         await mkdir(path.dirname(PK_FILTRO_LOG), { recursive: true });
         await appendFile(PK_FILTRO_LOG, JSON.stringify({ at: new Date().toISOString(), ...record }) + "\n");
+        pkMemorizzaDecisione(record.runId, firma);
     }
     catch {
         // fail-open: un errore di log non blocca il dispatch
