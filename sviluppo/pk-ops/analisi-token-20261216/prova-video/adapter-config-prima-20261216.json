@@ -1,0 +1,180 @@
+{
+ "VideoEditor": {
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "extraArgs": [
+   "--setting-sources",
+   "project,local",
+   "--settings",
+   "/home/mrxxx/.claude/config/paperclip-agent-settings-noconnettori.json"
+  ],
+  "timeoutSec": 10800,
+  "paperclipSkillSync": {
+   "desiredSkills": [
+    "paperclipai/paperclip/paperclip",
+    "paperclipai/paperclip/complain",
+    "paperclipai/paperclip/suggestion-box",
+    "paperclipai/paperclip/para-memory-files",
+    "local/e6912cb7c4/voce-albanese",
+    "local/8f124adfe2/beat-sync-editing",
+    "local/3f0c67f036/caption-animation",
+    "local/2ef11deadf/lower-thirds",
+    "local/4fa9badb72/codici-verifica",
+    "local/6127845905/gsap-core",
+    "local/25ccbe053f/gsap-frameworks",
+    "local/3a40dfd143/gsap-performance",
+    "local/fed8369869/gsap-plugins",
+    "local/60c11ea2bb/gsap-react",
+    "local/ad0b4ed586/gsap-scrolltrigger",
+    "local/1cfea0ec30/gsap-timeline",
+    "local/a0e93ed860/gsap-utils",
+    "local/69ddf155cb/motion-animate",
+    "local/56458b1379/motion-css-spring",
+    "local/8429261739/remotion-create",
+    "local/47c91b4e40/remotion-elements",
+    "local/818ad868eb/remotion-multimedia",
+    "local/2043c13b55/remotion-render",
+    "local/41e467852b/remotion-studio",
+    "local/2d6558ec22/scroll-film",
+    "local/7d299f146a/hyperframes",
+    "local/ee3c4140bb/hyperframes-cli",
+    "local/d3c329e184/hyperframes-registry",
+    "local/286eee5bb8/media-use",
+    "local/61be15536c/motion-design",
+    "local/7e459a1ce7/frame-capture",
+    "local/413196d503/render-reel",
+    "local/59cada0118/text-to-speech",
+    "local/fb5f1948ba/youtube-transcription",
+    "local/e5531288b6/ace-music",
+    "local/740895dc54/reverse-any-video",
+    "local/1dda9badee/style-sampling"
+   ]
+  },
+  "instructionsFilePath": "/home/mrxxx/.paperclip/instances/default/companies/8c8b98d0-d9ad-4ef5-a1c6-76d389a431ed/agents/6aa5dc34-d8d4-4144-9d08-68d5bba417e5/instructions/AGENTS.md",
+  "instructionsRootPath": "/home/mrxxx/.paperclip/instances/default/companies/8c8b98d0-d9ad-4ef5-a1c6-76d389a431ed/agents/6aa5dc34-d8d4-4144-9d08-68d5bba417e5/instructions",
+  "instructionsEntryFile": "AGENTS.md",
+  "instructionsBundleMode": "managed",
+  "dangerouslySkipPermissions": true,
+  "env": {
+   "CLAUDE_CONFIG_DIR": {
+    "type": "plain",
+    "value": "***REDACTED***"
+   },
+   "ANTHROPIC_BASE_URL": {
+    "type": "plain",
+    "value": "***REDACTED***"
+   },
+   "CLAUDE_CODE_EXECUTABLE": {
+    "type": "plain",
+    "value": "***REDACTED***"
+   },
+   "ENABLE_CLAUDEAI_MCP_SERVERS": {
+    "type": "plain",
+    "value": "***REDACTED***"
+   },
+   "CLAUDE_CODE_PROMPT_CACHE_TTL": {
+    "type": "plain",
+    "value": "***REDACTED***"
+   }
+  }
+ },
+ "MotionDesigner": {
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "extraArgs": [
+   "--setting-sources",
+   "project,local",
+   "--settings",
+   "/home/mrxxx/.claude/config/paperclip-agent-settings-noconnettori.json"
+  ],
+  "timeoutSec": 10800,
+  "maxTurnsPerRun": 300,
+  "paperclipSkillSync": {
+   "desiredSkills": [
+    "paperclipai/paperclip/paperclip",
+    "paperclipai/paperclip/complain",
+    "paperclipai/paperclip/suggestion-box",
+    "paperclipai/paperclip/para-memory-files",
+    "local/d55b088d0c/kinetic-typography",
+    "local/b6a3466c4f/manim",
+    "local/3f0c67f036/caption-animation",
+    "local/2ef11deadf/lower-thirds",
+    "local/ae670378f2/animated-infographic",
+    "local/a3b2da2df3/chart-animation",
+    "local/55a1843bf3/animation-principles",
+    "local/b4da131403/logo-animation",
+    "local/8f124adfe2/beat-sync-editing",
+    "local/93fa3b7932/javascript-animation",
+    "local/709c79c89a/particle-system",
+    "local/2e60068398/shader-glsl",
+    "local/ae0ffee5fb/svg-animation",
+    "local/4fa9badb72/codici-verifica",
+    "local/6127845905/gsap-core",
+    "local/25ccbe053f/gsap-frameworks",
+    "local/3a40dfd143/gsap-performance",
+    "local/fed8369869/gsap-plugins",
+    "local/60c11ea2bb/gsap-react",
+    "local/ad0b4ed586/gsap-scrolltrigger",
+    "local/1cfea0ec30/gsap-timeline",
+    "local/a0e93ed860/gsap-utils",
+    "local/d3428c168b/inkworks",
+    "local/69ddf155cb/motion-animate",
+    "local/56458b1379/motion-css-spring",
+    "local/8429261739/remotion-create",
+    "local/47c91b4e40/remotion-elements",
+    "local/818ad868eb/remotion-multimedia",
+    "local/2043c13b55/remotion-render",
+    "local/41e467852b/remotion-studio",
+    "local/7d299f146a/hyperframes",
+    "local/ee3c4140bb/hyperframes-cli",
+    "local/61be15536c/motion-design",
+    "local/2ea112f0c2/threejs-scene",
+    "local/0b52cad36f/img2threejs",
+    "local/5e5d15c353/exploded-view",
+    "local/7e459a1ce7/frame-capture",
+    "local/413196d503/render-reel",
+    "local/c7f5c3ebb1/cool-particles",
+    "local/e484f20249/fun-isometric",
+    "local/485d638342/remotion-to-hyperframes",
+    "local/e5531288b6/ace-music",
+    "local/9b55278693/blender-core",
+    "local/f396e1bb48/blender-rendering",
+    "local/7feb36645d/blender-scene-setup",
+    "local/11fef283a1/blender-camera-framing",
+    "local/f7deabe78e/blender-lighting-lookdev",
+    "local/745ffa7ce3/blender-pbr-materials",
+    "local/3ad5063d22/blender-animation",
+    "local/ca6d89ad82/blender-asset-qa",
+    "local/8c65ca80a9/blender-time-of-day",
+    "local/11a8ca8cc4/blender-weather-fx"
+   ]
+  },
+  "instructionsFilePath": "/home/mrxxx/.paperclip/instances/default/companies/8c8b98d0-d9ad-4ef5-a1c6-76d389a431ed/agents/dffdec93-8352-4490-ab85-fedb55252303/instructions/AGENTS.md",
+  "instructionsRootPath": "/home/mrxxx/.paperclip/instances/default/companies/8c8b98d0-d9ad-4ef5-a1c6-76d389a431ed/agents/dffdec93-8352-4490-ab85-fedb55252303/instructions",
+  "instructionsEntryFile": "AGENTS.md",
+  "instructionsBundleMode": "managed",
+  "dangerouslySkipPermissions": true,
+  "env": {
+   "CLAUDE_CONFIG_DIR": {
+    "type": "plain",
+    "value": "***REDACTED***"
+   },
+   "ANTHROPIC_BASE_URL": {
+    "type": "plain",
+    "value": "***REDACTED***"
+   },
+   "CLAUDE_CODE_EXECUTABLE": {
+    "type": "plain",
+    "value": "***REDACTED***"
+   },
+   "ENABLE_CLAUDEAI_MCP_SERVERS": {
+    "type": "plain",
+    "value": "***REDACTED***"
+   },
+   "CLAUDE_CODE_PROMPT_CACHE_TTL": {
+    "type": "plain",
+    "value": "***REDACTED***"
+   }
+  }
+ }
+}

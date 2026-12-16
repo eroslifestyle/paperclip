@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paperclip: consumo token del 16/12/2026, rianalisi con tutti i fix</title>
+<style>
+/* Autonomo: nessun CDN, nessun font esterno, nessuno script. Palette validata (skill dataviz). */
+:root{
+  color-scheme: light;
+  --page:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink2:#666666;
+  --grid:#e7e7e7; --axis:#c2c2c2; --ring:rgba(11,11,11,.10); --rest:#c2c2c2;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894;               /* Vecchio, Nuovo, Proposta */
+  --o1:#84b9f3; --o2:#338ced; --o3:#1757ac;               /* rampa ordinale blu */
+  --good:#0aac23; --warn:#fbb315; --crit:#dc3c3d; --good-text:#006c10;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme: dark;
+    --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c;
+    --grid:#303030; --axis:#474747; --ring:rgba(255,255,255,.10); --rest:#474747;
+    --s1:#338ced; --s2:#e76624; --s3:#00a888; --good-text:#53c556;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--page);color:var(--ink);
+  font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1120px;margin:0 auto;padding:32px 20px 80px}
+h1{font-size:clamp(28px,4.4vw,44px);line-height:1.1;margin:0 0 8px;letter-spacing:-.02em}
+h2{font-size:24px;margin:56px 0 4px;letter-spacing:-.01em}
+h3{font-size:16px;margin:0 0 2px}
+p{margin:0 0 12px}
+.sub,.note,.cap{color:var(--ink2)}
+.sub{font-size:15px;margin:0 0 16px}
+.note{font-size:13px}
+.cap{font-size:13px;margin:0 0 12px}
+a{color:var(--s1)}
+nav.toc{display:flex;flex-wrap:wrap;gap:8px 18px;margin:20px 0 0;font-size:14px}
+nav.toc a{color:var(--ink2);text-decoration:none;border-bottom:1px solid var(--grid)}
+nav.toc a:hover{color:var(--ink);border-color:var(--ink)}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 0;font-size:13px;color:var(--ink2)}
+.tag{border:1px solid var(--grid);border-radius:999px;padding:1px 10px;background:var(--surface)}
+
+/* schede */
+.card{background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:20px}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.g4{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+
+/* verdetto */
+.verdict{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;margin-top:28px;padding:28px}
+.verdict .q{color:var(--ink2);font-size:15px;margin:0 0 6px}
+.verdict .big{font-size:clamp(64px,10vw,104px);line-height:1;font-weight:700;letter-spacing:-.04em;margin:0 0 8px}
+.verdict ul{margin:12px 0 0;padding-left:18px}
+.verdict li{margin:4px 0}
+@media (max-width:760px){.verdict{grid-template-columns:1fr}}
+
+/* tessere numeriche */
+.stat .v{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.02em}
+.stat .l{font-size:14px;margin-top:6px}
+.stat .e{font-size:12px;color:var(--ink2);margin-top:4px}
+.stat.bad .v{color:var(--ink)}
+.stat .bar{height:4px;border-radius:2px;background:var(--grid);margin-top:10px;overflow:hidden}
+.stat .bar i{display:block;height:100%;background:var(--s1)}
+
+/* barre classificate (singola serie = un solo colore) */
+.rank{display:grid;grid-template-columns:minmax(120px,210px) 1fr;gap:8px 12px;align-items:center;margin:0}
+.rank .n{font-size:14px;text-align:right}
+.rank .t{position:relative;height:16px;background:transparent;border-left:1px solid var(--axis)}
+.rank .t b{display:block;height:100%;background:var(--s1);border-radius:0 4px 4px 0;min-width:2px}
+.rank .t span{position:absolute;top:50%;transform:translateY(-50%);margin-left:8px;font-size:13px;white-space:nowrap}
+/* etichetta del valore in punta alla barra, sempre fuori dalla barra: la pista riserva 96 px a destra */
+.rank:not(.rg) .t{display:flex;align-items:center;gap:8px;padding-right:96px}
+.rank:not(.rg) .t b{flex:none}
+.rank:not(.rg) .t span{position:static;transform:none;margin:0}
+.rank.rg{grid-template-columns:minmax(120px,170px) 1fr}
+.rank.rg .t{margin-right:96px}
+.rank .row{display:contents}
+.rank .row:hover .t b,.rank .row:focus-within .t b{filter:brightness(1.12)}
+@media (max-width:560px){.rank,.rank.rg{grid-template-columns:1fr}.rank .n{text-align:left}}
+
+/* colonne */
+.cols{position:relative;height:200px;margin:6px 0 0 34px;border-bottom:1px solid var(--axis)}
+.cols .gl{position:absolute;left:0;right:0;border-top:1px solid var(--grid)}
+.cols .gl i{position:absolute;left:-34px;top:-9px;font-size:11px;font-style:normal;color:var(--ink2);width:28px;text-align:right}
+.cols .bars{position:absolute;inset:0;display:flex;align-items:flex-end;gap:8px;padding:0 4px}
+.cols .c{flex:1;position:relative;display:flex;flex-direction:column;justify-content:flex-end;height:100%}
+.cols .c b{display:block;max-width:24px;width:100%;margin:0 auto;background:var(--s1);border-radius:4px 4px 0 0}
+.cols .c u{position:absolute;left:50%;transform:translateX(-50%);font-size:11px;text-decoration:none;white-space:nowrap}
+.axisx{display:flex;gap:8px;margin:6px 0 0 34px;padding:0 4px;font-size:11px;color:var(--ink2)}
+.axisx span{flex:1;text-align:center}
+
+/* barra segmentata alta */
+.seg{display:flex;gap:2px;height:30px;margin:8px 0}
+.seg i{display:block;height:100%}
+.seg i:first-child{border-radius:6px 0 0 6px}.seg i:last-child{border-radius:0 6px 6px 0}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;margin:6px 0}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:10px;height:10px;border-radius:2px;display:inline-block}
+
+/* tooltip al passaggio (nessuno script) */
+[data-tip]{position:relative}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{
+  content:attr(data-tip);position:absolute;z-index:5;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);
+  background:var(--ink);color:var(--surface);font-size:12px;line-height:1.35;padding:6px 9px;border-radius:6px;
+  width:max-content;max-width:260px;white-space:normal;pointer-events:none}
+.rank .row[data-tip]:hover::after{left:auto}
+[data-tip]:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+
+/* bullet */
+.bullet{position:relative;height:18px;border-left:1px solid var(--axis);margin:10px 0 4px}
+.bullet b{display:block;height:100%;background:var(--s1);border-radius:0 4px 4px 0}
+.bullet em{position:absolute;top:-5px;bottom:-5px;width:2px;background:var(--ink)}
+.bullet-l{display:flex;justify-content:space-between;font-size:12px;color:var(--ink2)}
+
+/* intervalli di risparmio */
+.rng{position:relative;height:16px;border-left:1px solid var(--axis)}
+.rng b{position:absolute;top:0;bottom:0;left:0;background:var(--s3);border-radius:0 0 0 0}
+.rng i{position:absolute;top:0;bottom:0;background:var(--s3);opacity:.35;border-radius:0 4px 4px 0}
+.rng.p b{border-radius:0 4px 4px 0}
+
+/* tabelle */
+.tw{overflow-x:auto;border:1px solid var(--ring);border-radius:12px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--grid)}
+tr:last-child td{border-bottom:0}
+thead th{font-size:13px;font-weight:600;border-bottom:1px solid var(--axis);position:sticky;top:0;background:var(--surface)}
+th.r1,th.r2,th.r3{border-top:4px solid transparent}
+th.c1{border-top:4px solid var(--s1)}th.c2{border-top:4px solid var(--s2)}th.c3{border-top:4px solid var(--s3)}
+td.k{font-weight:600;width:19%}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.chip::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--ink2);display:inline-block}
+.chip.ok::before{background:var(--good)}.chip.mid::before{background:var(--warn)}.chip.hi::before{background:var(--crit)}
+.chip.s1::before{background:var(--s1)}.chip.s2::before{background:var(--s2)}.chip.s3::before{background:var(--s3)}
+.win{background:color-mix(in srgb,var(--s3) 10%,transparent)}
+.arrow{color:var(--ink2);padding:0 6px}
+.good{color:var(--good-text);font-weight:600}
+
+/* schema perimetro */
+.split{display:grid;grid-template-columns:1fr 64px 1fr;gap:0;align-items:stretch;margin-top:12px}
+.split .box{border:1px solid var(--ring);border-top:4px solid var(--s3);border-radius:10px;padding:16px;background:var(--surface)}
+.split .box.b{border-top-color:var(--s1)}
+.split .mid{display:flex;align-items:center;justify-content:center;color:var(--ink2);font-size:26px}
+.split ul{margin:8px 0 0;padding-left:18px;font-size:14px}
+@media (max-width:700px){.split{grid-template-columns:1fr}.split .mid{padding:6px 0;transform:rotate(90deg)}}
+
+/* sequenza */
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;counter-reset:s;margin-top:12px}
+.step{border:1px solid var(--ring);border-radius:10px;padding:14px 16px;background:var(--surface);position:relative}
+.step::before{counter-increment:s;content:counter(s);display:inline-flex;width:26px;height:26px;border-radius:50%;
+  background:var(--s3);color:#0b0b0b;font-weight:700;font-size:14px;align-items:center;justify-content:center;margin-bottom:8px}
+.step h3{font-size:15px}.step p{font-size:14px;margin:4px 0 0}
+details{margin-top:10px}
+summary{cursor:pointer;color:var(--ink2);font-size:13px}
+details table{margin-top:8px}
+.dec ol{margin:8px 0 0;padding-left:20px}.dec li{margin:8px 0}
+footer{margin-top:56px;color:var(--ink2);font-size:13px;border-top:1px solid var(--grid);padding-top:16px}
+code{font-size:.92em;overflow-wrap:anywhere;word-break:break-word}
+p,li,.note,.cap{overflow-wrap:anywhere}
+/* tabelle su telefono: larghezza minima leggibile, scorrimento laterale con ombra, colonna chiave ferma */
+.tw table{min-width:660px}
+details .tw table{min-width:0}
+.tw{background:
+  linear-gradient(to right,var(--surface) 30%,transparent) left center/40px 100% no-repeat local,
+  linear-gradient(to left,var(--surface) 30%,transparent) right center/40px 100% no-repeat local,
+  radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.22),transparent) left center/12px 100% no-repeat scroll,
+  radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.22),transparent) right center/12px 100% no-repeat scroll,
+  var(--surface)}
+td.k{position:sticky;left:0;background:var(--surface);min-width:120px;z-index:1}
+@media (min-width:900px){.tw table{min-width:0}td.k{position:static}}
+
+/* mappa mentale: 3 colonne su schermo largo, albero verticale su telefono */
+.mm{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,240px) minmax(0,1fr);align-items:center;margin-top:16px}
+.mm-side{position:relative;display:flex;flex-direction:column;gap:12px}
+.mm-l::after,.mm-r::after{content:"";position:absolute;top:24px;bottom:24px;border-left:2px solid var(--axis)}
+.mm-l::after{right:0}.mm-r::after{left:0}
+.br{--c:var(--ink2);position:relative;background:var(--surface);border:1px solid var(--ring);border-top:4px solid var(--c);border-radius:10px;padding:10px 14px 12px}
+.br.s1{--c:var(--s1)}.br.s2{--c:var(--s2)}.br.s3{--c:var(--s3)}
+.br h3{font-size:15px;margin:0 0 4px}
+.br ul{margin:0;padding-left:16px;font-size:13.5px;line-height:1.4}
+.br li{margin:2px 0}
+.mm-l .br{margin-right:30px}.mm-r .br{margin-left:30px}
+.mm-l .br::after,.mm-r .br::before{content:"";position:absolute;top:50%;width:30px;border-top:2px solid var(--c)}
+.mm-l .br::after{left:100%}.mm-r .br::before{right:100%}
+.core{background:var(--ink);color:var(--surface);border-radius:14px;padding:18px 14px;text-align:center;margin:0 -1px}
+.core small,.core span{display:block;font-size:12px;opacity:.85}
+.core b{display:block;font-size:20px;line-height:1.2;margin:6px 0}
+@media (max-width:760px){
+  .mm{grid-template-columns:minmax(0,1fr)}
+  .mm-core{order:-1;margin-bottom:12px}
+  .mm-side{margin-left:10px;padding-left:16px;border-left:2px solid var(--axis)}
+  .mm-l::after,.mm-r::after{display:none}
+  .mm-l .br,.mm-r .br{margin:0}
+  .mm-l .br::after{display:none}
+  .mm-l .br::before,.mm-r .br::before{content:"";position:absolute;top:50%;right:100%;left:auto;width:16px;border-top:2px solid var(--c)}
+  .mm-r{margin-top:12px}
+}
+@media print{
+  body{background:#fff} .card,.tw,.step,.box,.br{break-inside:avoid}
+  [data-tip]::after{display:none!important} nav.toc{display:none}
+}
+@media (forced-colors:active){.rank .t b,.cols .c b,.rng b,.rng i,.bullet b,.seg i{forced-color-adjust:none;border:1px solid CanvasText}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Paperclip: consumo token del 16/12, rianalisi con tutti i fix</h1>
+  <p class="sub">16/12/2026, sera · per Eros · perimetro: <b>sola lettura</b>, nessun file modificato · finestra delle misure: 07:00 → dopo le 18:00 (ora di Roma), confronto con 11-15/12.</p>
+  <div class="tags">
+    <span class="tag"><b>MISURATO</b> letto da DB Paperclip, ledger o file</span>
+    <span class="tag"><b>STIMA</b> calcolo su dati misurati</span>
+    <span class="tag"><b>IPOTESI</b> non provata</span>
+  </div>
+  <nav class="toc" aria-label="Indice"><a href="#mappa">Mappa mentale</a><a href="#numeri">Numeri</a><a href="#cronaca">Cronaca dei fix</a><a href="#grafici">Grafici</a><a href="#sicurezza">Sicurezza dei filtri</a><a href="#proposta">Proposta</a><a href="#decidi">Decisioni</a></nav>
+</header>
+
+<section class="card verdict" aria-labelledby="verdetto">
+  <div>
+    <p class="q" id="verdetto">Paperclip bruciava troppi token oggi: cosa è successo e i fix hanno funzionato?</p>
+    <p class="big">Sì, −52%.</p>
+    <p>Il picco di stamattina non era un guasto nuovo: era il rimbalzo del limite settimanale. I filtri sui risvegli hanno dimezzato il carico e nei controlli a campione non ho trovato ticket persi. Resta un costo fisso per ogni run, circa 60.000 token di input, che i fix di oggi non hanno ridotto.</p>
+    <ul><li>Causa principale: limite settimanale esaurito dall'01:00, sbloccato alle 07:00, tutta la coda partita insieme.</li><li>Da fare: misurare da cosa sono fatti quei ~60K per run (avvio a freddo).</li></ul>
+  </div>
+  <div class="grid">
+    <div class="stat"><div class="v">178 → 64</div><div class="l">run all'ora, prima e dopo i fix</div><div class="e">MISURATO · heartbeat_runs, finestre 1 e 5</div></div>
+    <div class="stat"><div class="v">8,13 → 3,92 M</div><div class="l">input fresco all'ora (−52%)</div><div class="e">MISURATO · usage_json dei run</div></div>
+    <div class="stat"><div class="v">46%</div><div class="l">run vuoti, invariato</div><div class="e">MISURATO · output &lt; 3.000 token, prima e dopo</div></div>
+  </div>
+</section>
+
+<section id="mappa">
+  <h2>Mappa mentale</h2>
+  <p class="sub">Tutto il report in una schermata.</p>
+  <div class="mm">
+    <div class="mm-side mm-l">
+      <div class="br s1"><h3>Causa 1: limite settimanale</h3><ul><li>01-06: 65 run fallite per «weekly limit»</li><li>07:00 reset: 291 run in un'ora, 27 agenti</li></ul></div>
+      <div class="br s1"><h3>Causa 2: risvegli senza novità</h3><ul><li>Filtro attivo dalle 12:11</li><li>180 risvegli scartati, nessuna perdita nei controlli</li></ul></div>
+      <div class="br s1"><h3>Causa 3: ticket di script a Boss</h3><ul><li>Custode: 50-120 ticket al giorno</li><li>Dopo le 14:04: nessun ticket nuovo</li></ul></div>
+    </div>
+    <div class="mm-core"><div class="core"><small>Consumo Paperclip 16/12</small><b>Dimezzato, resta l'avvio a freddo</b><span>~60K di input per ogni run</span></div></div>
+    <div class="mm-side mm-r">
+      <div class="br s2"><h3>Alternative scartate</h3><ul><li>Opus → Sonnet sul video: no, decisione di Eros</li><li>Spegnere agenti: no, perde lavoro</li></ul></div>
+      <div class="br s3"><h3>Proposta</h3><ul><li>Scomporre i ~60K di avvio a freddo</li><li>Provare soglia rotazione sessione più alta</li><li>Rimisurare tra 24 ore</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section id="numeri">
+  <h2>Il quadro in numeri</h2>
+  <div class="grid g4">
+    <div class="card stat"><div class="v">−64%</div><div class="l">run all'ora</div><div class="e">MISURATO · 178 → 64</div><div class="bar"><i style="width:36%"></i></div></div>
+    <div class="card stat"><div class="v">−45%</div><div class="l">cache letta all'ora</div><div class="e">MISURATO · 82,9 → 45,4 M</div><div class="bar"><i style="width:55%"></i></div></div>
+    <div class="card stat"><div class="v">−55%</div><div class="l">output all'ora</div><div class="e">MISURATO · 0,80 → 0,36 M</div><div class="bar"><i style="width:45%"></i></div></div>
+    <div class="card stat"><div class="v">85%</div><div class="l">run con sessione nuova</div><div class="e">MISURATO · 83-91% ogni ora, tutto il giorno</div><div class="bar"><i style="width:85%"></i></div></div>
+    <div class="card stat"><div class="v">~1,4 M/h</div><div class="l">input speso in run vuoti</div><div class="e">STIMA · 7,2 M da 13:22, circa 5 ore</div></div>
+    <div class="card stat"><div class="v">0</div><div class="l">ticket «[custode]» nuovi dopo le 08:52</div><div class="e">MISURATO · issues, creati dalle 07:00</div></div>
+    <div class="card stat"><div class="v">0</div><div class="l">errori di limite dopo le 07:00</div><div class="e">MISURATO · heartbeat_runs.error</div></div>
+    <div class="card stat"><div class="v">87%</div><div class="l">costo a listino Opus alle 16</div><div class="e">MISURATO · $90 su $103 (video)</div></div>
+  </div>
+</section>
+
+<section id="cronaca">
+  <h2>Cronaca dei fix di oggi</h2>
+  <p class="sub">Letti da file modificati, backup <code>.prima-*</code> e ticket. Effetto misurato a finestre.</p>
+  <div class="tw"><table>
+    <thead><tr><th>Ora</th><th>Fix</th><th>Cosa fa</th><th class="num">Run/h dopo</th><th>Stato</th></tr></thead>
+    <tbody>
+      <tr><td class="k">01-06</td><td>(evento)</td><td>Limite settimanale esaurito: 65 run fallite, retry in coda</td><td class="num">56-67</td><td><span class="chip hi">Causa</span></td></tr>
+      <tr><td class="k">07:00</td><td>(evento)</td><td>Reset del limite: tutta la coda riparte</td><td class="num">291</td><td><span class="chip hi">Picco</span></td></tr>
+      <tr><td class="k">07:07</td><td style="white-space:nowrap">KRE-23922</td><td>Custode: niente ticket a Boss per agenti in pausa risparmio energetico, allarmi accorpati</td><td class="num">—</td><td><span class="chip ok">Attivo</span></td></tr>
+      <tr><td class="k">07:25</td><td style="white-space:nowrap">KRE-24305</td><td>Guardia ripresa sessione, terza chiusura (file <code>guardia_kre8247.py</code>)</td><td class="num">—</td><td><span class="chip mid">Non letto</span></td></tr>
+      <tr><td class="k">10:27</td><td style="white-space:nowrap">KRE-8247</td><td>Ripresa sessione ACPX: campo dell'impronta che cambia a ogni run</td><td class="num">146</td><td><span class="chip mid">Effetto non visibile</span></td></tr>
+      <tr><td class="k">12:11</td><td style="white-space:nowrap">KRE-24543</td><td>Filtro risvegli senza novità, accorpamento 10 min, margine 5 min sul reset del limite</td><td class="num">112</td><td><span class="chip ok">Attivo</span></td></tr>
+      <tr><td class="k">13:22</td><td style="white-space:nowrap">KRE-24601</td><td>Filtro esteso a assigned, disposition_repair, reopened e altri</td><td class="num">83</td><td><span class="chip ok">Attivo</span></td></tr>
+      <tr><td class="k">14:04</td><td style="white-space:nowrap">KRE-24614</td><td>Custode: un ticket per motivo, a AutomationEngineer; allarme backup; controllo ticket fermi del lunedì</td><td class="num">90</td><td><span class="chip ok">Attivo</span></td></tr>
+      <tr><td class="k">15:17</td><td>(riavvio)</td><td>Paperclip riparte: filtro e margine presenti nel codice caricato</td><td class="num">64</td><td><span class="chip ok">Verificato</span></td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Altri file toccati oggi, non analizzati: gpu-broker (11:41), sblocco broker (13:30, 14:36), attese-clienti (11:20), hyperframes-wrapper (15:58), montaggio video e voce (08:44-08:49, 16:39), vocali (17:47).</p>
+</section>
+
+<section id="grafici">
+  <h2>Grafici</h2>
+  <div class="grid g2">
+    <div class="card">
+      <h3>Run Paperclip all'ora</h3>
+      <p class="cap">Asse da zero, massimo 300. Picco alle 07:00, poi discesa.</p>
+      <div class="cols" role="img" aria-label="Run all'ora: 291 alle 07, 200 alle 08, 182, 146, 87, 106, 95, 87, 98, 61, 47 alle 17">
+        <div class="gl" style="bottom:100%"><i>300</i></div><div class="gl" style="bottom:50%"><i>150</i></div>
+        <div class="bars"><div class="c" tabindex="0" data-tip="07:00, 291 run"><b style="height:97%"></b></div><div class="c" tabindex="0" data-tip="08:00, 200 run"><b style="height:67%"></b></div><div class="c" tabindex="0" data-tip="09:00, 182 run"><b style="height:61%"></b></div><div class="c" tabindex="0" data-tip="10:00, 146 run"><b style="height:49%"></b></div><div class="c" tabindex="0" data-tip="11:00, 87 run"><b style="height:29%"></b></div><div class="c" tabindex="0" data-tip="12:00, 106 run"><b style="height:35%"></b></div><div class="c" tabindex="0" data-tip="13:00, 95 run"><b style="height:32%"></b></div><div class="c" tabindex="0" data-tip="14:00, 87 run"><b style="height:29%"></b></div><div class="c" tabindex="0" data-tip="15:00, 98 run"><b style="height:33%"></b></div><div class="c" tabindex="0" data-tip="16:00, 61 run"><b style="height:20%"></b></div><div class="c" tabindex="0" data-tip="17:00, 47 run"><b style="height:16%"></b></div></div>
+      </div>
+      <div class="axisx"><span>07</span><span>08</span><span>09</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span><span>16</span><span>17</span></div>
+      <details><summary>Vedi come tabella</summary><div class="tw"><table><thead><tr><th>Ora</th><th class="num">Run</th></tr></thead><tbody><tr><td>07:00</td><td class="num">291</td></tr><tr><td>08:00</td><td class="num">200</td></tr><tr><td>09:00</td><td class="num">182</td></tr><tr><td>10:00</td><td class="num">146</td></tr><tr><td>11:00</td><td class="num">87</td></tr><tr><td>12:00</td><td class="num">106</td></tr><tr><td>13:00</td><td class="num">95</td></tr><tr><td>14:00</td><td class="num">87</td></tr><tr><td>15:00</td><td class="num">98</td></tr><tr><td>16:00</td><td class="num">61</td></tr><tr><td>17:00</td><td class="num">47</td></tr></tbody></table></div></details>
+    </div>
+    <div class="card">
+      <h3>Input fresco all'ora, per fase</h3>
+      <p class="cap">Milioni di token all'ora. Una sola serie, asse da zero.</p>
+      <div class="rank" role="list"><div class="row" role="listitem" tabindex="0" data-tip="07:00-12:11 prima dei fix: 8,13 M di input fresco all'ora"><div class="n">07:00-12:11 prima dei fix</div><div class="t"><b style="width:100%"></b><span>8,13 M/h</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="12:12-13:22 filtro KRE-24543: 5,44 M di input fresco all'ora"><div class="n">12:12-13:22 filtro KRE-24543</div><div class="t"><b style="width:67%"></b><span>5,44 M/h</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="13:22-14:04 filtro esteso KRE-24601: 4,23 M di input fresco all'ora"><div class="n">13:22-14:04 filtro esteso KRE-24601</div><div class="t"><b style="width:52%"></b><span>4,23 M/h</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="14:04-15:17 custode KRE-24614: 4,92 M di input fresco all'ora"><div class="n">14:04-15:17 custode KRE-24614</div><div class="t"><b style="width:61%"></b><span>4,92 M/h</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="15:17-18:00 dopo riavvio: 3,92 M di input fresco all'ora"><div class="n">15:17-18:00 dopo riavvio</div><div class="t"><b style="width:48%"></b><span>3,92 M/h</span></div></div></div>
+    </div>
+    <div class="card">
+      <h3>Dove restano i run vuoti</h3>
+      <p class="cap">Input fresco dei run con output sotto 3.000 token, per motivo di risveglio, da 13:22. Totale circa 7,2 M.</p>
+      <div class="rank" role="list"><div class="row" role="listitem" tabindex="0" data-tip="disposition_repair: 66 run, 30 vuoti"><div class="n">disposition_repair</div><div class="t"><b style="width:100%"></b><span>1,48 M</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="blockers_resolved: 34 run, 17 vuoti"><div class="n">blockers_resolved</div><div class="t"><b style="width:70%"></b><span>1,03 M</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="assigned: 101 run, 29 vuoti"><div class="n">assigned</div><div class="t"><b style="width:62%"></b><span>0,92 M</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="execution_promoted: 30 run, 17 vuoti"><div class="n">execution_promoted</div><div class="t"><b style="width:52%"></b><span>0,77 M</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="commented: 35 run, 17 vuoti"><div class="n">commented</div><div class="t"><b style="width:45%"></b><span>0,66 M</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="monitor_due: 16 run, 10 vuoti"><div class="n">monitor_due</div><div class="t"><b style="width:43%"></b><span>0,63 M</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="reopened_via_comment: 28 run, 18 vuoti"><div class="n">reopened_via_comment</div><div class="t"><b style="width:41%"></b><span>0,60 M</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="children_completed: 10 run, 6 vuoti"><div class="n">children_completed</div><div class="t"><b style="width:30%"></b><span>0,45 M</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="transient_failure_retry: 12 run, 7 vuoti"><div class="n">transient_failure_retry</div><div class="t"><b style="width:28%"></b><span>0,42 M</span></div></div><div class="row" role="listitem" tabindex="0" data-tip="continuation_needed: 4 run, 3 vuoti"><div class="n">continuation_needed</div><div class="t"><b style="width:16%"></b><span>0,23 M</span></div></div></div>
+    </div>
+    <div class="card">
+      <h3>Costo orario a listino: Opus e altri</h3>
+      <p class="cap">Dollari equivalenti a consumo API (ledger, solo <code>router_anthropic</code>). Arancione = Opus, blu = Sonnet e Haiku.</p>
+      <div class="cols" role="img" aria-label="Costo orario a listino da 07 a 17, Opus in arancione">
+        <div class="gl" style="bottom:100%"><i>240</i></div><div class="gl" style="bottom:50%"><i>120</i></div>
+        <div class="bars"><div class="c" tabindex="0" data-tip="07:00, Opus $158, altri $82"><b style="height:100%;background:linear-gradient(to top,var(--s2) 66%,var(--o2) 66%)"></b></div><div class="c" tabindex="0" data-tip="08:00, Opus $94, altri $61"><b style="height:65%;background:linear-gradient(to top,var(--s2) 61%,var(--o2) 61%)"></b></div><div class="c" tabindex="0" data-tip="09:00, Opus $79, altri $35"><b style="height:48%;background:linear-gradient(to top,var(--s2) 69%,var(--o2) 69%)"></b></div><div class="c" tabindex="0" data-tip="10:00, Opus $46, altri $30"><b style="height:32%;background:linear-gradient(to top,var(--s2) 61%,var(--o2) 61%)"></b></div><div class="c" tabindex="0" data-tip="11:00, Opus $32, altri $24"><b style="height:23%;background:linear-gradient(to top,var(--s2) 57%,var(--o2) 57%)"></b></div><div class="c" tabindex="0" data-tip="12:00, Opus $39, altri $30"><b style="height:29%;background:linear-gradient(to top,var(--s2) 57%,var(--o2) 57%)"></b></div><div class="c" tabindex="0" data-tip="13:00, Opus $52, altri $27"><b style="height:33%;background:linear-gradient(to top,var(--s2) 66%,var(--o2) 66%)"></b></div><div class="c" tabindex="0" data-tip="14:00, Opus $40, altri $22"><b style="height:26%;background:linear-gradient(to top,var(--s2) 65%,var(--o2) 65%)"></b></div><div class="c" tabindex="0" data-tip="15:00, Opus $76, altri $25"><b style="height:42%;background:linear-gradient(to top,var(--s2) 75%,var(--o2) 75%)"></b></div><div class="c" tabindex="0" data-tip="16:00, Opus $90, altri $13"><b style="height:43%;background:linear-gradient(to top,var(--s2) 87%,var(--o2) 87%)"></b></div><div class="c" tabindex="0" data-tip="17:00, Opus $66, altri $14"><b style="height:33%;background:linear-gradient(to top,var(--s2) 82%,var(--o2) 82%)"></b></div></div>
+      </div>
+      <div class="axisx"><span>07</span><span>08</span><span>09</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span><span>16</span><span>17</span></div>
+      <div class="legend"><span><i style="background:var(--s2)"></i>Opus</span><span><i style="background:var(--o2)"></i>Sonnet e Haiku</span></div>
+      <details><summary>Vedi come tabella</summary><div class="tw"><table><thead><tr><th>Ora</th><th class="num">Opus $</th><th class="num">Altri $</th><th class="num">Totale $</th></tr></thead><tbody><tr><td>07:00</td><td class="num">158</td><td class="num">82</td><td class="num">240</td></tr><tr><td>08:00</td><td class="num">94</td><td class="num">61</td><td class="num">155</td></tr><tr><td>09:00</td><td class="num">79</td><td class="num">35</td><td class="num">114</td></tr><tr><td>10:00</td><td class="num">46</td><td class="num">30</td><td class="num">76</td></tr><tr><td>11:00</td><td class="num">32</td><td class="num">24</td><td class="num">56</td></tr><tr><td>12:00</td><td class="num">39</td><td class="num">30</td><td class="num">69</td></tr><tr><td>13:00</td><td class="num">52</td><td class="num">27</td><td class="num">79</td></tr><tr><td>14:00</td><td class="num">40</td><td class="num">22</td><td class="num">62</td></tr><tr><td>15:00</td><td class="num">76</td><td class="num">25</td><td class="num">101</td></tr><tr><td>16:00</td><td class="num">90</td><td class="num">13</td><td class="num">103</td></tr><tr><td>17:00</td><td class="num">66</td><td class="num">14</td><td class="num">80</td></tr></tbody></table></div></details>
+    </div>
+    <div class="card">
+      <h3>Sessioni dopo il riavvio delle 15:17</h3>
+      <p class="cap">Run con sessione ruotata (soglia 150K) e senza. Totale 181.</p>
+      <div class="seg" role="img" aria-label="90 run con sessione ruotata e riusata, 66 non ruotate, 14 riprese, 9 senza dati">
+        <i style="width:50%;background:var(--o3)" tabindex="0" data-tip="Ruotate e task riusata: 90"></i>
+        <i style="width:36%;background:var(--o2)" tabindex="0" data-tip="Non ruotate, task nuova: 66"></i>
+        <i style="width:8%;background:var(--o1)" tabindex="0" data-tip="Non ruotate, task riusata: 14"></i>
+        <i style="width:6%;background:var(--rest)" tabindex="0" data-tip="Senza dati o ruotate senza task: 11"></i>
+      </div>
+      <div class="legend"><span><i style="background:var(--o3)"></i>Ruotate, task riusata · <b>90</b></span><span><i style="background:var(--o2)"></i>Non ruotate, task nuova · <b>66</b></span><span><i style="background:var(--o1)"></i>Non ruotate, task riusata · <b>14</b></span><span><i style="background:var(--rest)"></i>Altro · <b>11</b></span></div>
+    </div>
+    <div class="card">
+      <h3>Run all'ora: oggi contro la base</h3>
+      <div class="bullet" role="img" aria-label="64 run all'ora contro 178 prima dei fix"><b style="width:32%"></b><em style="left:89%"></em></div>
+      <div class="bullet-l"><span>0</span><span><b style="color:var(--ink)">64</b> dopo il riavvio</span><span>marcatore: 178 prima dei fix</span></div>
+      <p class="note" style="margin-top:12px">Giorni precedenti, fascia 07-18: 11/12 → 77 · 12/12 → 97 · 13/12 → 89 · 14/12 → 93 · 15/12 → 48. Il 15/12 è basso, causa non indagata.</p>
+    </div>
+  </div>
+</section>
+
+<section id="confronto">
+  <h2>Confronto per finestra</h2>
+  <div class="tw"><table>
+    <thead><tr><th>Finestra</th><th class="num">Run</th><th class="num">Run/h</th><th class="num">Vuoti</th><th class="num">Input M/h</th><th class="num">Cache M/h</th><th class="num">Output M/h</th><th class="num">Fallite</th></tr></thead>
+    <tbody>
+      <tr><td class="k">07:00-12:11 prima dei fix</td><td class="num">922</td><td class="num">178</td><td class="num">46%</td><td class="num">8,13</td><td class="num">82,9</td><td class="num">0,80</td><td class="num">11</td></tr>
+      <tr><td class="k">12:12-13:22 KRE-24543</td><td class="num">131</td><td class="num">112</td><td class="num">39%</td><td class="num">5,44</td><td class="num">58,2</td><td class="num">0,53</td><td class="num">1</td></tr>
+      <tr><td class="k">13:22-14:04 KRE-24601</td><td class="num">58</td><td class="num">83</td><td class="num">47%</td><td class="num">4,23</td><td class="num">34,1</td><td class="num">0,31</td><td class="num">0</td></tr>
+      <tr><td class="k">14:04-15:17 custode</td><td class="num">109</td><td class="num">90</td><td class="num">45%</td><td class="num">4,92</td><td class="num">44,8</td><td class="num">0,45</td><td class="num">2</td></tr>
+      <tr class="win"><td class="k">15:17-18:00 riavvio</td><td class="num">180</td><td class="num">64</td><td class="num">46%</td><td class="num">3,92</td><td class="num good">45,4</td><td class="num">0,36</td><td class="num">0</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Il ticket KRE-24614 riporta run vuoti 59% → 42%: il mio confronto a finestre non lo conferma (46% prima e dopo). Il calo c'è in valore assoluto, da circa 82 a circa 29 run vuoti all'ora, perché è sceso tutto il volume.</p>
+  <h3 style="margin-top:24px">Agenti con più input fresco da 13:22</h3>
+  <div class="tw"><table>
+    <thead><tr><th>Agente</th><th class="num">Run</th><th class="num">Vuoti</th><th class="num">Input M</th><th>Modello prevalente</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Sabrina</td><td class="num">47</td><td class="num">23</td><td class="num">3,54</td><td>haiku</td></tr>
+      <tr><td class="k">Lia · PHD System</td><td class="num">44</td><td class="num">22</td><td class="num">2,90</td><td>haiku</td></tr>
+      <tr><td class="k">ArtDirector</td><td class="num">29</td><td class="num">12</td><td class="num">2,09</td><td>sonnet</td></tr>
+      <tr><td class="k">Boss</td><td class="num">54</td><td class="num">31</td><td class="num">2,06</td><td>sonnet</td></tr>
+      <tr><td class="k">Greta</td><td class="num">29</td><td class="num">11</td><td class="num">1,69</td><td>haiku</td></tr>
+      <tr><td class="k">MotionDesigner</td><td class="num">18</td><td class="num">4</td><td class="num">1,51</td><td>opus</td></tr>
+      <tr><td class="k">AutomationEngineer</td><td class="num">37</td><td class="num">18</td><td class="num">1,32</td><td>sonnet</td></tr>
+      <tr><td class="k">VideoEditor</td><td class="num">13</td><td class="num">6</td><td class="num">0,98</td><td>opus</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="sicurezza">
+  <h2>I filtri perdono lavoro?</h2>
+  <p class="sub">Vincolo di KRE-24612: nessun ticket o richiesta può andare persa.</p>
+  <div class="tw"><table>
+    <thead><tr><th>Controllo</th><th>Esito</th><th>Prova</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Filtro caricato dopo il riavvio</td><td><span class="chip ok">Sì</span></td><td>PK_WAKE_FILTRO=1 nel drop-in, 6 occorrenze in <code>queue.js</code>, processo avviato 15:17:26</td></tr>
+      <tr><td class="k">Risvegli scartati da 12:12</td><td><span class="chip ok">180</span></td><td>155 blocker_stalled, 17 commented, 3 children_completed, 2 blockers_resolved, 2 continuation_needed, 1 disposition_repair</td></tr>
+      <tr><td class="k">Commenti non di agenti scartati</td><td><span class="chip ok">2, solo di sistema</span></td><td>KRE-24362 (chiuso) e KRE-24599 (annullato): messaggi di Paperclip e del custode, non di Eros</td></tr>
+      <tr><td class="k">Ticket bloccati scartati</td><td><span class="chip ok">Coerenti</span></td><td>10 bloccati su 13 ticket: 9 hanno ancora un bloccante aperto</td></tr>
+      <tr><td class="k">Caso KRE-24540</td><td><span class="chip ok">Non perso</span></td><td>Bloccante chiuso 13:34, agente svegliato e al lavoro 13:39, poi «ATTESA CLIENTE» di sua scelta</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="proposta">
+  <h2>La proposta</h2>
+  <div class="split">
+    <div class="box b"><h3>Resta com'è</h3><ul><li>Filtro risvegli e margine sul limite</li><li>Custode a AutomationEngineer</li><li>Video su Opus (decisione di Eros)</li></ul></div>
+    <div class="mid" aria-hidden="true">⇄</div>
+    <div class="box"><h3>Da analizzare</h3><ul><li>I ~60K di input per run (avvio a freddo)</li><li>Soglia di rotazione sessione a 150K</li><li>Run vuoti di disposition_repair e assigned</li></ul></div>
+  </div>
+  <div class="steps">
+    <div class="step"><h3>Scomporre l'avvio</h3><p>Su un run reale di Sabrina e uno di Boss: quanti token fanno prompt di sistema, istruzioni, elenco skill, memoria.</p></div>
+    <div class="step"><h3>Provare la soglia</h3><p>Rotazione a 300K su 2-3 agenti per 24 ore e confronto con gli altri (input, cache, qualità).</p></div>
+    <div class="step"><h3>Run vuoti residui</h3><p>Per disposition_repair e assigned: far correggere gli agenti (Sabrina, SocialManager, Lia), come da KRE-24543 punto 5.</p></div>
+    <div class="step"><h3>Rimisurare</h3><p>Stesso confronto a finestre domani sera, con le stesse query.</p></div>
+  </div>
+  <div class="tw" style="margin-top:16px"><table>
+    <thead><tr><th>Leva</th><th>Recupero stimato</th><th>Rischio qualità</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Dimezzare i run vuoti rimasti</td><td>~0,7 M/h su 3,9 (≈18%) · STIMA</td><td><span class="chip mid">Medio: un run breve può chiudere un ticket</span></td></tr>
+      <tr><td class="k">Ridurre l'avvio a freddo</td><td>Non stimabile: composizione non misurata</td><td><span class="chip mid">Da valutare</span></td></tr>
+      <tr><td class="k">Soglia rotazione più alta</td><td>IPOTESI: meno avvii, ma contesti più lunghi</td><td><span class="chip mid">Medio</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="decidi">
+  <h2>Cosa mi serve da te</h2>
+  <div class="card dec"><p><b>Stato:</b> nessuna modifica fatta da me. Ho solo letto DB, ledger e file.</p><ol>
+    <li><b>Scomposizione dell'avvio a freddo.</b> La faccio su un run di Sabrina e uno di Boss?</li>
+    <li><b>Prova soglia rotazione.</b> La preparo a 300K su 2-3 agenti per 24 ore?</li>
+    <li><b>Run vuoti residui.</b> Apro la richiesta di correzione per Sabrina, SocialManager e Lia?</li>
+  </ol></div>
+  <div class="card" style="margin-top:16px"><h3>Cosa NON è verificato</h3><ul style="margin:8px 0 0;padding-left:18px;font-size:14px">
+    <li><b>Da cosa sono fatti i ~60K di input per run:</b> non misurato. La mia prima sonda su una sessione Paperclip non ha dato dati.</li>
+    <li><b>Causa dell'avvio a freddo costante:</b> IPOTESI, forse cache scaduta fra run distanti e rotazione a 150K. Le sessioni nuove hanno 45-69K di input e le riprese 36-62K, differenza piccola.</li>
+    <li><b>Efficacia di KRE-8247:</b> la quota di sessioni nuove non cambia dopo le 10:27, ma non ho letto il fix.</li>
+    <li><b>«Vuoto» = output sotto 3.000 token:</b> definizione di KRE-24612. Un run breve può essere utile.</li>
+    <li><b>Quota settimanale Max attuale:</b> non letta. So solo che dopo le 07:00 non ci sono errori di limite.</li>
+    <li><b>15/12 a 48 run all'ora:</b> perché fosse così basso non l'ho indagato.</li>
+    <li><b>Ledger:</b> mescola più sorgenti e conta due volte; per l'orario uso solo <code>router_anthropic</code>. Il «listino» è l'equivalente a consumo, non il costo reale (abbonamento).</li>
+    <li><b>Fix non token</b> (KRE-24305, gpu-broker, attese-clienti, hyperframes, montaggio): elencati, non letti.</li>
+    <li><b>Sicurezza:</b> <code>sentinella-token.py</code> contiene la password Postgres in chiaro (regola credenziali): va spostata nel vault <code>secret</code>.</li>
+  </ul></div>
+</section>
+
+<footer><p><b>Fonti e ripetibilità.</b> DB Paperclip (Postgres, porta 54329): tabelle <code>heartbeat_runs</code>, <code>agent_wakeup_requests</code>, <code>issues</code>, <code>issue_comments</code>, <code>issue_relations</code>, con query a finestre su <code>started_at</code>/<code>created_at</code>. Ledger: <code>token-ledger/ledger.db</code>, <code>usage_events</code>, sorgente <code>router_anthropic</code>. Codice: drop-in <code>paperclipai.service.d/80-filtro-risvegli.conf</code>, <code>pk-filtro-risvegli.js</code>, <code>provider-limit-wait.js</code>, <code>custode.py</code> (backup <code>.prima-KRE24543/24601/24614</code>). Ticket: KRE-24537, 24543, 24601, 24612, 24614, 8247, 24305, 23922. Misure eseguite il 16/12/2026 tra le 08:30 e le 18:30.</p></footer>
+</div>
+</body>
+</html>

@@ -1,8 +1,10 @@
 # Project Global TOD — PaperClip
 
-**Main HEAD**: 9f29859ec · **Branch**: upgrade/upstream-sync · **Updated**: 2026-12-14 11:55
+**Main HEAD**: a56213185b · **Branch**: upgrade/upstream-sync · **Updated**: 2026-12-16 21:00
 
 ## ✅ Done (ultimi 30, evidence-gated)
+
+- TOKEN-16-12 (2026-12-16, patch al dist e config, nessun commit: le patch stanno fuori dal repo): filtro «nessuna azione» + `issue_execution_promoted`; `~/.paperclip/CLAUDE.md` da 20.296 a 9.306 byte; controllo-stato-fine-run alle 08:20; VideoEditor/MotionDesigner su Sonnet con timeout 2700 e regole nuove in AGENTS.md; avvio leggero + soglia 300K su Sabrina/Greta/Medico (prova). Riavvio 19:55:10 → progetti/PaperClip/sessioni/2026-12-16-ottimizzazione-token-filtro-avvio-leggero-agenti-video.md
 
 - SPRECHI-5-CORREZIONI (2026-12-14): attese cliente `3da09efad` + dispatcher `99e09aa`; blocchi una volta `32d8136` ~/.claude; breakpoint cache router `680a9e0`; Boss senza eco (AGENTS.md); risvegli lenti 5 min `3da09efad`. Paperclip riavviato 11:22:27 → progetti/PaperClip/sessioni/2026-12-14-sprechi-flusso-agenti-cinque-correzioni-misura.md
 - MISURA-SPRECHI (`cc38ad5be` + sentinella `9d71712` ~/.claude, 2026-12-14): misura giornaliera 07:20 prima/dopo, `--prova` exit 0, report OK a 390/1280 px
@@ -39,6 +41,14 @@
 - None
 
 ## ⬜ Backlog (in ordine di priorità)
+
+- TOKEN-CONFRONTO-17-12 (P1, sera del 17/12): giornata intera contro 07-13/12, più esito delle prove avvio leggero e agenti video.
+  Comando: `bash sviluppo/pk-ops/analisi-token-20261216/script/pq.sh -A -F ' | ' -f sviluppo/pk-ops/analisi-token-20261216/script/confronto2.sql` (aggiungere la riga del 17/12)
+  Done when: tabella consegnata a Eros, decisione su estensione o ritorno indietro delle prove.
+- REGISTRO-KRE-24731 (P1): seguire WebDeveloper. Fable si lancia dalla sessione a ogni «PRONTO PER FABLE: Tn».
+- SENTINELLA-PASSWORD (P2): password del DB in chiaro in `~/.claude/scripts/sentinella-token.py` → `secret run paperclip-db`.
+- FALLITI-TOKEN-SCADUTO (P2): rimedi da `sviluppo/pk-ops/analisi-token-20261216/analisi-run-falliti.md`, da decidere con Eros.
+- MONITOR-VIA-SCRIPT (P3): punto 1 del piano del 16/12, non costruito.
 
 - MISURA-SPRECHI-VERIFICA (P1, dal 2026-12-15 07:20): leggere `~/.local/share/pk-misura-sprechi/ultima.json` e il report; correggere partendo dai colpevoli delle categorie peggiorate. Done when: 3 giorni di misura senza peggioramenti o correzioni mirate fatte.
 - MCP-PROJECT-TOOLS-500 (P2): `POST /api/mcp/project-tools` risponde 500 a ogni avvio agente (1.503 volte la mattina del 14/12).

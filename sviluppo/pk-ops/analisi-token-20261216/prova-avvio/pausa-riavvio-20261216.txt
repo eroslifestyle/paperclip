@@ -1,0 +1,5 @@
+f6cae13d-5310-40ba-8719-608c90f4c8cf AutomationEngineer
+82f15164-6adc-498c-bd67-a557b4c4813e SegreteriaTest
+6aa5dc34-d8d4-4144-9d08-68d5bba417e5 VideoEditor
+95e7f720-0c69-48a5-8b4a-6f08b958069b SocialManager
+d2937c06-18bc-4a53-9ae0-68b35df8276b Sabrina

@@ -1,0 +1,40 @@
+{
+ "Sabrina": {
+  "heartbeat": {
+   "enabled": false,
+   "wakeOnDemand": true,
+   "maxConcurrentRuns": 2,
+   "sessionCompaction": {
+    "enabled": true,
+    "maxSessionRuns": 8,
+    "maxRawInputTokens": 150000,
+    "maxSessionAgeHours": 12
+   }
+  }
+ },
+ "Greta": {
+  "heartbeat": {
+   "enabled": false,
+   "wakeOnDemand": true,
+   "maxConcurrentRuns": 4,
+   "sessionCompaction": {
+    "enabled": true,
+    "maxSessionRuns": 8,
+    "maxRawInputTokens": 150000,
+    "maxSessionAgeHours": 12
+   }
+  }
+ },
+ "Medico": {
+  "heartbeat": {
+   "enabled": false,
+   "maxConcurrentRuns": 4,
+   "sessionCompaction": {
+    "enabled": true,
+    "maxSessionRuns": 8,
+    "maxRawInputTokens": 150000,
+    "maxSessionAgeHours": 12
+   }
+  }
+ }
+}

@@ -1,0 +1,2 @@
+\copy (select al.entity_id, coalesce(al.run_id::text,''), to_char(al.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US'), coalesce(al.details->>'status',''), coalesce(al.details->'changes'->'status'->>'to',''), (al.details->'changes' ? 'blockedByIssueIds')::int from activity_log al where al.action='issue.updated' and al.entity_type='issue') to '/tmp/analisi-pc/ev.tsv'
+\copy (select id, coalesce(issue_id::text,''), to_char(started_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US') from heartbeat_runs where started_at is not null) to '/tmp/analisi-pc/runstart.tsv'
