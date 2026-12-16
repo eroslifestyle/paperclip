@@ -1,6 +1,8 @@
 with f(nome, da, a) as (
  select to_char(d,'DD/MM Dy'), d, d+interval '1 day' from generate_series('2026-12-07 00:00+01'::timestamptz,'2026-12-13 00:00+01','1 day') d
- union all values ('16/12 15:18-19:55 dopo fix', '2026-12-16 15:18+01'::timestamptz, '2026-12-16 19:55+01'::timestamptz)),
+ union all values ('16/12 15:18-19:55 dopo fix', '2026-12-16 15:18+01'::timestamptz, '2026-12-16 19:55+01'::timestamptz)
+ union all values ('16/12 19:55-ora dopo riavvio', '2026-12-16 19:55+01'::timestamptz, least(now(), '2026-12-17 00:00+01'::timestamptz))
+ union all values ('17/12 Thu intero', '2026-12-17 00:00+01'::timestamptz, '2026-12-18 00:00+01'::timestamptz)),
 r as (select f.nome, f.da, f.a, h.id, h.status, lower(coalesce(h.usage_json->>'model','')) m,
   coalesce((h.usage_json->>'inputTokens')::numeric,0) cw, coalesce((h.usage_json->>'cachedInputTokens')::numeric,0) cr, coalesce((h.usage_json->>'outputTokens')::numeric,0) o
   from f join heartbeat_runs h on h.started_at>=f.da and h.started_at<f.a),
