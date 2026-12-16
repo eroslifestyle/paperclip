@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS promemoria (
   stato ENUM('attivo','svegliato','fatto','annullato','scaduto') NOT NULL DEFAULT 'attivo',
   ultimo_scatto DATETIME NULL,
   scatti INT UNSIGNED NOT NULL DEFAULT 0,
+  ultimo_errore VARCHAR(300) NULL,
+  tentato_at DATETIME NULL COMMENT 'UTC, anti-doppione schedulatore (finestra 3 min)',
   creato_da VARCHAR(100) NULL,
   creato_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   aggiornato_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
