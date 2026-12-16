@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pk-agenti: primo giorno in produzione</title>
+<style>
+/* Autonomo: nessun CDN, nessun font esterno, nessuno script. Palette validata (skill dataviz). */
+:root{
+  color-scheme: light;
+  --page:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink2:#666666;
+  --grid:#e7e7e7; --axis:#c2c2c2; --ring:rgba(11,11,11,.10); --rest:#c2c2c2;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894;               /* Vecchio, Nuovo, Proposta */
+  --o1:#84b9f3; --o2:#338ced; --o3:#1757ac;               /* rampa ordinale blu */
+  --good:#0aac23; --warn:#fbb315; --crit:#dc3c3d; --good-text:#006c10;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme: dark;
+    --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c;
+    --grid:#303030; --axis:#474747; --ring:rgba(255,255,255,.10); --rest:#474747;
+    --s1:#338ced; --s2:#e76624; --s3:#00a888; --good-text:#53c556;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--page);color:var(--ink);
+  font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1120px;margin:0 auto;padding:32px 20px 80px}
+h1{font-size:clamp(28px,4.4vw,44px);line-height:1.1;margin:0 0 8px;letter-spacing:-.02em}
+h2{font-size:24px;margin:56px 0 4px;letter-spacing:-.01em}
+h3{font-size:16px;margin:0 0 2px}
+p{margin:0 0 12px}
+.sub,.note,.cap{color:var(--ink2)}
+.sub{font-size:15px;margin:0 0 16px}
+.note{font-size:13px}
+.cap{font-size:13px;margin:0 0 12px}
+a{color:var(--s1)}
+nav.toc{display:flex;flex-wrap:wrap;gap:8px 18px;margin:20px 0 0;font-size:14px}
+nav.toc a{color:var(--ink2);text-decoration:none;border-bottom:1px solid var(--grid)}
+nav.toc a:hover{color:var(--ink);border-color:var(--ink)}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 0;font-size:13px;color:var(--ink2)}
+.tag{border:1px solid var(--grid);border-radius:999px;padding:1px 10px;background:var(--surface)}
+
+/* schede */
+.card{background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:20px}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.g4{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+
+/* verdetto */
+.verdict{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;margin-top:28px;padding:28px}
+.verdict .q{color:var(--ink2);font-size:15px;margin:0 0 6px}
+.verdict .big{font-size:clamp(64px,10vw,104px);line-height:1;font-weight:700;letter-spacing:-.04em;margin:0 0 8px}
+.verdict ul{margin:12px 0 0;padding-left:18px}
+.verdict li{margin:4px 0}
+@media (max-width:760px){.verdict{grid-template-columns:1fr}}
+
+/* tessere numeriche */
+.stat .v{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.02em}
+.stat .l{font-size:14px;margin-top:6px}
+.stat .e{font-size:12px;color:var(--ink2);margin-top:4px}
+.stat.bad .v{color:var(--ink)}
+.stat .bar{height:4px;border-radius:2px;background:var(--grid);margin-top:10px;overflow:hidden}
+.stat .bar i{display:block;height:100%;background:var(--s1)}
+
+/* barre classificate (singola serie = un solo colore) */
+.rank{display:grid;grid-template-columns:minmax(120px,210px) 1fr;gap:8px 12px;align-items:center;margin:0}
+.rank .n{font-size:14px;text-align:right}
+.rank .t{position:relative;height:16px;background:transparent;border-left:1px solid var(--axis)}
+.rank .t b{display:block;height:100%;background:var(--s1);border-radius:0 4px 4px 0;min-width:2px}
+.rank .t span{position:absolute;top:50%;transform:translateY(-50%);margin-left:8px;font-size:13px;white-space:nowrap}
+/* etichetta del valore in punta alla barra, sempre fuori dalla barra: la pista riserva 96 px a destra */
+.rank:not(.rg) .t{display:flex;align-items:center;gap:8px;padding-right:96px}
+.rank:not(.rg) .t b{flex:none}
+.rank:not(.rg) .t span{position:static;transform:none;margin:0}
+.rank.rg{grid-template-columns:minmax(120px,170px) 1fr}
+.rank.rg .t{margin-right:96px}
+.rank .row{display:contents}
+.rank .row:hover .t b,.rank .row:focus-within .t b{filter:brightness(1.12)}
+@media (max-width:560px){.rank,.rank.rg{grid-template-columns:1fr}.rank .n{text-align:left}}
+
+/* colonne */
+.cols{position:relative;height:200px;margin:6px 0 0 34px;border-bottom:1px solid var(--axis)}
+.cols .gl{position:absolute;left:0;right:0;border-top:1px solid var(--grid)}
+.cols .gl i{position:absolute;left:-34px;top:-9px;font-size:11px;font-style:normal;color:var(--ink2);width:28px;text-align:right}
+.cols .bars{position:absolute;inset:0;display:flex;align-items:flex-end;gap:8px;padding:0 4px}
+.cols .c{flex:1;position:relative;display:flex;flex-direction:column;justify-content:flex-end;height:100%}
+.cols .c b{display:block;max-width:24px;width:100%;margin:0 auto;background:var(--s1);border-radius:4px 4px 0 0}
+.cols .c u{position:absolute;left:50%;transform:translateX(-50%);font-size:11px;text-decoration:none;white-space:nowrap}
+.axisx{display:flex;gap:8px;margin:6px 0 0 34px;padding:0 4px;font-size:11px;color:var(--ink2)}
+.axisx span{flex:1;text-align:center}
+
+/* barra segmentata alta */
+.seg{display:flex;gap:2px;height:30px;margin:8px 0}
+.seg i{display:block;height:100%}
+.seg i:first-child{border-radius:6px 0 0 6px}.seg i:last-child{border-radius:0 6px 6px 0}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;margin:6px 0}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:10px;height:10px;border-radius:2px;display:inline-block}
+
+/* tooltip al passaggio (nessuno script) */
+[data-tip]{position:relative}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{
+  content:attr(data-tip);position:absolute;z-index:5;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);
+  background:var(--ink);color:var(--surface);font-size:12px;line-height:1.35;padding:6px 9px;border-radius:6px;
+  width:max-content;max-width:260px;white-space:normal;pointer-events:none}
+.rank .row[data-tip]:hover::after{left:auto}
+[data-tip]:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+
+/* bullet */
+.bullet{position:relative;height:18px;border-left:1px solid var(--axis);margin:10px 0 4px}
+.bullet b{display:block;height:100%;background:var(--s1);border-radius:0 4px 4px 0}
+.bullet em{position:absolute;top:-5px;bottom:-5px;width:2px;background:var(--ink)}
+.bullet-l{display:flex;justify-content:space-between;font-size:12px;color:var(--ink2)}
+
+/* intervalli di risparmio */
+.rng{position:relative;height:16px;border-left:1px solid var(--axis)}
+.rng b{position:absolute;top:0;bottom:0;left:0;background:var(--s3);border-radius:0 0 0 0}
+.rng i{position:absolute;top:0;bottom:0;background:var(--s3);opacity:.35;border-radius:0 4px 4px 0}
+.rng.p b{border-radius:0 4px 4px 0}
+
+/* tabelle */
+.tw{overflow-x:auto;border:1px solid var(--ring);border-radius:12px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--grid)}
+tr:last-child td{border-bottom:0}
+thead th{font-size:13px;font-weight:600;border-bottom:1px solid var(--axis);position:sticky;top:0;background:var(--surface)}
+th.r1,th.r2,th.r3{border-top:4px solid transparent}
+th.c1{border-top:4px solid var(--s1)}th.c2{border-top:4px solid var(--s2)}th.c3{border-top:4px solid var(--s3)}
+td.k{font-weight:600;width:19%}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.chip::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--ink2);display:inline-block}
+.chip.ok::before{background:var(--good)}.chip.mid::before{background:var(--warn)}.chip.hi::before{background:var(--crit)}
+.chip.s1::before{background:var(--s1)}.chip.s2::before{background:var(--s2)}.chip.s3::before{background:var(--s3)}
+.win{background:color-mix(in srgb,var(--s3) 10%,transparent)}
+.arrow{color:var(--ink2);padding:0 6px}
+.good{color:var(--good-text);font-weight:600}
+
+/* schema perimetro */
+.split{display:grid;grid-template-columns:1fr 64px 1fr;gap:0;align-items:stretch;margin-top:12px}
+.split .box{border:1px solid var(--ring);border-top:4px solid var(--s3);border-radius:10px;padding:16px;background:var(--surface)}
+.split .box.b{border-top-color:var(--s1)}
+.split .mid{display:flex;align-items:center;justify-content:center;color:var(--ink2);font-size:26px}
+.split ul{margin:8px 0 0;padding-left:18px;font-size:14px}
+@media (max-width:700px){.split{grid-template-columns:1fr}.split .mid{padding:6px 0;transform:rotate(90deg)}}
+
+/* sequenza */
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;counter-reset:s;margin-top:12px}
+.step{border:1px solid var(--ring);border-radius:10px;padding:14px 16px;background:var(--surface);position:relative}
+.step::before{counter-increment:s;content:counter(s);display:inline-flex;width:26px;height:26px;border-radius:50%;
+  background:var(--s3);color:#0b0b0b;font-weight:700;font-size:14px;align-items:center;justify-content:center;margin-bottom:8px}
+.step h3{font-size:15px}.step p{font-size:14px;margin:4px 0 0}
+details{margin-top:10px}
+summary{cursor:pointer;color:var(--ink2);font-size:13px}
+details table{margin-top:8px}
+.dec ol{margin:8px 0 0;padding-left:20px}.dec li{margin:8px 0}
+footer{margin-top:56px;color:var(--ink2);font-size:13px;border-top:1px solid var(--grid);padding-top:16px}
+code{font-size:.92em;overflow-wrap:anywhere;word-break:break-word}
+p,li,.note,.cap{overflow-wrap:anywhere}
+/* tabelle su telefono: larghezza minima leggibile, scorrimento laterale con ombra, colonna chiave ferma */
+.tw table{min-width:660px}
+details .tw table{min-width:0}
+.tw{background:
+  linear-gradient(to right,var(--surface) 30%,transparent) left center/40px 100% no-repeat local,
+  linear-gradient(to left,var(--surface) 30%,transparent) right center/40px 100% no-repeat local,
+  radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.22),transparent) left center/12px 100% no-repeat scroll,
+  radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.22),transparent) right center/12px 100% no-repeat scroll,
+  var(--surface)}
+td.k{position:sticky;left:0;background:var(--surface);min-width:120px;z-index:1}
+@media (min-width:900px){.tw table{min-width:0}td.k{position:static}}
+
+/* mappa mentale: 3 colonne su schermo largo, albero verticale su telefono */
+.mm{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,240px) minmax(0,1fr);align-items:center;margin-top:16px}
+.mm-side{position:relative;display:flex;flex-direction:column;gap:12px}
+.mm-l::after,.mm-r::after{content:"";position:absolute;top:24px;bottom:24px;border-left:2px solid var(--axis)}
+.mm-l::after{right:0}.mm-r::after{left:0}
+.br{--c:var(--ink2);position:relative;background:var(--surface);border:1px solid var(--ring);border-top:4px solid var(--c);border-radius:10px;padding:10px 14px 12px}
+.br.s1{--c:var(--s1)}.br.s2{--c:var(--s2)}.br.s3{--c:var(--s3)}
+.br h3{font-size:15px;margin:0 0 4px}
+.br ul{margin:0;padding-left:16px;font-size:13.5px;line-height:1.4}
+.br li{margin:2px 0}
+.mm-l .br{margin-right:30px}.mm-r .br{margin-left:30px}
+.mm-l .br::after,.mm-r .br::before{content:"";position:absolute;top:50%;width:30px;border-top:2px solid var(--c)}
+.mm-l .br::after{left:100%}.mm-r .br::before{right:100%}
+.core{background:var(--ink);color:var(--surface);border-radius:14px;padding:18px 14px;text-align:center;margin:0 -1px}
+.core small,.core span{display:block;font-size:12px;opacity:.85}
+.core b{display:block;font-size:20px;line-height:1.2;margin:6px 0}
+@media (max-width:760px){
+  .mm{grid-template-columns:minmax(0,1fr)}
+  .mm-core{order:-1;margin-bottom:12px}
+  .mm-side{margin-left:10px;padding-left:16px;border-left:2px solid var(--axis)}
+  .mm-l::after,.mm-r::after{display:none}
+  .mm-l .br,.mm-r .br{margin:0}
+  .mm-l .br::after{display:none}
+  .mm-l .br::before,.mm-r .br::before{content:"";position:absolute;top:50%;right:100%;left:auto;width:16px;border-top:2px solid var(--c)}
+  .mm-r{margin-top:12px}
+}
+@media print{
+  body{background:#fff} .card,.tw,.step,.box,.br{break-inside:avoid}
+  [data-tip]::after{display:none!important} nav.toc{display:none}
+}
+@media (forced-colors:active){.rank .t b,.cols .c b,.rng b,.rng i,.bullet b,.seg i{forced-color-adjust:none;border:1px solid CanvasText}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Organizzazione pk-agenti: primo giorno in produzione</h1>
+  <p class="sub">16/12/2026 · per Eros · analisi in lettura; una sola correzione fatta durante l'analisi (modulo mancante su pk-n8n, 18:42). Finestra: 15/12 14:24 → 16/12 18:45.</p>
+  <div class="tags">
+    <span class="tag"><b>MISURATO</b> letto da DB, log o file</span>
+    <span class="tag"><b>STIMA</b> calcolo su dati misurati</span>
+    <span class="tag"><b>IPOTESI</b> non provata</span>
+  </div>
+  <nav class="toc" aria-label="Indice"><a href="#mappa">Mappa mentale</a><a href="#numeri">Numeri</a><a href="#grafici">Grafici</a><a href="#confronto">Pezzo per pezzo</a><a href="#proposta">Correzioni</a><a href="#decidi">Decisioni</a></nav>
+</header>
+
+<section class="card verdict" aria-labelledby="verdetto">
+  <div>
+    <p class="q" id="verdetto">L'upgrade funziona nel primo giorno vero?</p>
+    <p class="big">Sì, con 3 guasti.</p>
+    <p>Gli agenti hanno adottato i promemoria e le note di pratica da soli, gli urgenti arrivano con ricevuta e il filtro scarta i risvegli inutili. Però due consegne a Eros sono saltate: il riepilogo delle 13:00 e il riepilogo del mattino di Gina.</p>
+    <ul>
+      <li><b>Riepilogo 13:00 fallito</b>: su pk-n8n mancava il modulo <code>guardia_lingua_141</code>. Riparato alle 18:42.</li>
+      <li><b>Riepilogo del mattino di Gina mai arrivato</b>: Paperclip ha risposto in 55 s, lo schedulatore aspetta 20 s, e per i giornalieri l'errore viene ignorato. Da correggere prima delle 07:30 di domani.</li>
+      <li><b>Pratiche senza titolare</b>: 11 su 11 di quelle aperte, quindi l'avviso delle pratiche ferme non saprà a chi scrivere.</li>
+    </ul>
+  </div>
+  <div class="grid">
+    <div class="stat"><div class="v">26</div><div class="l">promemoria creati spontaneamente da 9 agenti</div><div class="e">MISURATO · pk_agenti.promemoria (esclusi collaudo ed esercitazioni)</div></div>
+    <div class="stat"><div class="v">23</div><div class="l">urgenti consegnati, 27 ricevute scritte</div><div class="e">MISURATO · coda_uscita, ricevute</div></div>
+    <div class="stat"><div class="v">199</div><div class="l">run annullati dal filtro dalle 12:12</div><div class="e">MISURATO · heartbeat_runs.error_code</div></div>
+  </div>
+</section>
+
+<section id="mappa">
+  <h2>Mappa mentale</h2>
+  <div class="mm">
+    <div class="mm-side mm-l">
+      <div class="br s1"><h3>Funziona</h3><ul><li>Promemoria: 45 in tutto, 26 spontanei</li><li>Urgenti: 23 su 23 inviati</li><li>Spool: 2 file grandi salvati (Gina)</li><li>run_log: 0 errori, ogni 5 min</li></ul></div>
+      <div class="br s1"><h3>Si è rotto</h3><ul><li>Riepilogo 13:00 (modulo mancante)</li><li>Mattino di Gina (timeout ignorato)</li><li>5 normali consegnati con 6 ore di ritardo (alle 19:00)</li></ul></div>
+    </div>
+    <div class="mm-core"><div class="core"><small>Giorno 1 dell'upgrade</small><b>Adottato, 3 guasti</b><span>Correggere lo schedulatore prima delle 07:30</span></div></div>
+    <div class="mm-side mm-r">
+      <div class="br s2"><h3>Fatto da altri oggi</h3><ul><li>Filtro acceso sul serio alle 12:12 (KRE-24601)</li><li>10 motivi di risveglio filtrati invece di 3</li><li>1 possibile falso positivo (KRE-23885)</li></ul></div>
+      <div class="br s3"><h3>Correzioni</h3><ul><li>Schedulatore: errore = riprova, timeout 60 s</li><li>pk-agenti: titolare = agente</li><li>Coda: mittente vero, non «sistema»</li><li>Registro filtro: una riga per run</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section id="numeri">
+  <h2>Il quadro in numeri</h2>
+  <div class="grid g4">
+    <div class="card stat"><div class="v">45</div><div class="l">promemoria in pk_agenti</div><div class="e">3 collaudo · 1 Gina · 15 esercitazioni · 26 spontanei · MISURATO</div></div>
+    <div class="card stat"><div class="v">27</div><div class="l">pratiche registrate</div><div class="e">16 chiuse, 11 aperte, tutte senza titolare · MISURATO</div></div>
+    <div class="card stat"><div class="v">9</div><div class="l">messaggi normali recuperati alle 19:00</div><div class="e">5 erano fermi dalla mattina (13:00 fallito); coda ora vuota, 36 ricevute · MISURATO</div></div>
+    <div class="card stat"><div class="v">17%</div><div class="l">run che il filtro scarta o scarterebbe</div><div class="e">405 su 2.355 run · MISURATO</div><div class="bar"><i style="width:17%"></i></div></div>
+    <div class="card stat"><div class="v">8,6%</div><div class="l">contesto consumato da quei run</div><div class="e">48,5 M su 566 M token · STIMA</div><div class="bar"><i style="width:8.6%"></i></div></div>
+    <div class="card stat"><div class="v">5,9%</div><div class="l">costo nominale di quei run</div><div class="e">13,10 su 220,64 € nominali (abbonamento) · STIMA</div><div class="bar"><i style="width:5.9%"></i></div></div>
+    <div class="card stat"><div class="v">55 s</div><div class="l">risposta di Paperclip alle 07:30</div><div class="e">registro del ponte, GET /api/issues · MISURATO</div></div>
+    <div class="card stat"><div class="v">51/52</div><div class="l">test del broker verdi</div><div class="e">il rosso c'era già (cartella .tmp ammessa) · MISURATO</div></div>
+  </div>
+</section>
+
+<section id="grafici">
+  <h2>Grafici</h2>
+  <div class="grid g2">
+    <div class="card">
+      <h3>Chi usa i promemoria da solo</h3>
+      <p class="cap">Promemoria spontanei per agente (id), 15–16/12</p>
+      <div class="rank" role="list">
+        <div class="row" role="listitem" tabindex="0" data-tip="KRE-20322, 23821, 23969, 23983, 23658, 24167"><div class="n">Boss</div><div class="t"><b style="width:100%"></b><span>6</span></div></div>
+        <div class="row" role="listitem" tabindex="0" data-tip="Verifiche TikTok e reel NIPEC"><div class="n">SocialManager</div><div class="t"><b style="width:100%"></b><span>6</span></div></div>
+        <div class="row" role="listitem" tabindex="0" data-tip="Controlli dei job voce"><div class="n">9710f915</div><div class="t"><b style="width:83%"></b><span>5</span></div></div>
+        <div class="row" role="listitem" tabindex="0"><div class="n">f6cae13d</div><div class="t"><b style="width:33%"></b><span>2</span></div></div>
+        <div class="row" role="listitem" tabindex="0"><div class="n">59b72861</div><div class="t"><b style="width:33%"></b><span>2</span></div></div>
+        <div class="row" role="listitem" tabindex="0"><div class="n">ad7ee18a</div><div class="t"><b style="width:33%"></b><span>2</span></div></div>
+        <div class="row" role="listitem" tabindex="0"><div class="n">altri 3 agenti</div><div class="t"><b style="width:50%"></b><span>3</span></div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Run al giorno in Paperclip</h3>
+      <p class="cap">heartbeat_runs per giorno (ora di Roma). Il 09/12 è parziale; il 15/12 ha avuto il riavvio.</p>
+      <div class="cols" role="img" aria-label="Run al giorno dal 9 al 16 dicembre">
+        <div class="gl" style="bottom:100%"><i>2.6k</i></div><div class="gl" style="bottom:50%"><i>1.3k</i></div>
+        <div class="bars">
+          <div class="c" tabindex="0" data-tip="09/12: 281"><b style="height:11%"></b></div>
+          <div class="c" tabindex="0" data-tip="10/12: 1.591"><b style="height:61%"></b></div>
+          <div class="c" tabindex="0" data-tip="11/12: 1.497"><b style="height:58%"></b></div>
+          <div class="c" tabindex="0" data-tip="12/12: 1.816"><b style="height:70%"></b></div>
+          <div class="c" tabindex="0" data-tip="13/12: 2.605"><b style="height:100%"></b></div>
+          <div class="c" tabindex="0" data-tip="14/12: 1.615"><b style="height:62%"></b></div>
+          <div class="c" tabindex="0" data-tip="15/12: 752"><b style="height:29%"></b></div>
+          <div class="c" tabindex="0" data-tip="16/12: 2.120 (611 annullati)"><b style="height:81%"></b></div>
+        </div>
+      </div>
+      <div class="axisx"><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span><span>16</span></div>
+      <details><summary>Vedi come tabella</summary><div class="tw"><table><thead><tr><th>Giorno</th><th class="num">Run</th><th class="num">Annullati</th><th class="num">Contesto (M token)</th></tr></thead><tbody>
+        <tr><td>10/12</td><td class="num">1.591</td><td class="num">122</td><td class="num">989</td></tr>
+        <tr><td>11/12</td><td class="num">1.497</td><td class="num">135</td><td class="num">1.092</td></tr>
+        <tr><td>12/12</td><td class="num">1.816</td><td class="num">159</td><td class="num">1.415</td></tr>
+        <tr><td>13/12</td><td class="num">2.605</td><td class="num">326</td><td class="num">2.007</td></tr>
+        <tr><td>14/12</td><td class="num">1.615</td><td class="num">119</td><td class="num">944</td></tr>
+        <tr><td>15/12</td><td class="num">752</td><td class="num">98</td><td class="num">192</td></tr>
+        <tr><td>16/12</td><td class="num">2.120</td><td class="num">611</td><td class="num">835</td></tr>
+      </tbody></table></div></details>
+    </div>
+    <div class="card">
+      <h3>Perché il filtro ha annullato i run (dalle 12:12)</h3>
+      <div class="seg" role="img" aria-label="Motivi degli scarti del filtro">
+        <i style="width:83%;background:var(--o1)" tabindex="0" data-tip="Ticket bloccato con bloccanti aperti: 230"></i>
+        <i style="width:9%;background:var(--o2)" tabindex="0" data-tip="Commento solo informativo (bot o agente): 24"></i>
+        <i style="width:8%;background:var(--o3)" tabindex="0" data-tip="Nessuna novità o ticket chiuso: 16"></i>
+      </div>
+      <div class="legend"><span><i style="background:var(--o1)"></i>Bloccato in attesa · <b>230</b></span><span><i style="background:var(--o2)"></i>Commento informativo · <b>24</b></span><span><i style="background:var(--o3)"></i>Niente di nuovo / chiuso · <b>16</b></span></div>
+      <p class="note">276 righe di scarto per 199 run diversi. Tutti i commenti scartati che ho controllato erano di agenti, nessuno di Eros.</p>
+    </div>
+    <div class="card">
+      <h3>Consegne a Eros: urgenti contro riepiloghi</h3>
+      <div class="bullet" role="img" aria-label="23 urgenti inviati su 23"><b style="width:100%"></b><em style="left:99%"></em></div>
+      <div class="bullet-l"><span>0</span><span><b style="color:var(--ink)">23 su 23</b> urgenti</span><span>obiettivo 23</span></div>
+      <div class="bullet" role="img" aria-label="Riepiloghi: 2 riusciti su 3"><b style="width:67%"></b><em style="left:99%"></em></div>
+      <div class="bullet-l"><span>0</span><span><b style="color:var(--ink)">2 su 3</b> riepiloghi 13/19 (13:00 del 16 saltato) + mattino di Gina saltato</span><span>3</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="confronto">
+  <h2>Pezzo per pezzo</h2>
+  <div class="tw"><table>
+    <thead><tr><th>Pezzo</th><th>Esito</th><th>Prova</th><th>Problema</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Promemoria</td><td><span class="chip ok">Funziona</span></td><td>45 righe; 26 spontanei da 9 agenti; anti-doppione ok</td><td>3 promemoria di Boss restano «svegliato» senza «fatto» (KRE-20322, 24167, 23821)</td></tr>
+      <tr><td class="k">Giornaliero di Gina</td><td><span class="chip hi">Guasto</span></td><td>ultimo_scatto 06:30:23 UTC, nessun run di Gina, nessun commento su KRE-24108</td><td>GET del ticket in 55 s, timeout a 20 s; per i giornalieri l'errore viene ignorato e il promemoria passa al giorno dopo</td></tr>
+      <tr><td class="k">Urgenti</td><td><span class="chip ok">Funziona</span></td><td>23 inviati, ricevute con id Telegram</td><td>mittente sempre «sistema»: non si sa quale agente ha scritto</td></tr>
+      <tr><td class="k">Riepilogo 13/19</td><td><span class="chip mid">Riparato</span></td><td>19:00 del 15/12 ok; 13:00 del 16/12 traceback; 19:00 del 16/12 ok (10 normali inviati in tutto)</td><td>modulo <code>guardia_lingua_141</code> assente su pk-n8n; copiato alle 18:42, import verificato</td></tr>
+      <tr><td class="k">run_log</td><td><span class="chip ok">Funziona</span></td><td>timer attivo, 0 errori; 223 run con padre oggi</td><td>1.156 run annullati prima di partire non hanno l'ora d'inizio (normale)</td></tr>
+      <tr><td class="k">Filtro risvegli</td><td><span class="chip mid">Acceso da altri</span></td><td>PK_WAKE_FILTRO=1 dalle 12:12 (KRE-24543/24601), 10 motivi</td><td>registro ripetuto (6.489 righe per 405 run); possibile falso positivo KRE-23885</td></tr>
+      <tr><td class="k">Note di pratica</td><td><span class="chip mid">Parziale</span></td><td>27 pratiche, 16 chiuse</td><td>titolare vuoto su tutte</td></tr>
+      <tr><td class="k">Spool</td><td><span class="chip ok">Funziona</span></td><td>2 file salvati per Gina alle 17:45 e 17:48</td><td>—</td></tr>
+      <tr><td class="k">Gabbia segretarie</td><td><span class="chip ok">Funziona</span></td><td>15 esercitazioni su 15; 13 broker attivi</td><td>test rosso già presente (cartella .tmp tra quelle ammesse)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="proposta">
+  <h2>Correzioni proposte</h2>
+  <div class="steps">
+    <div class="step"><h3>Schedulatore (urgente)</h3><p>Timeout del ponte da 20 a 60 s. Se un giornaliero va in errore, riprovare al minuto dopo dentro la finestra invece di passare a domani. Scrivere l'errore in tabella. Va fatto prima delle 07:30.</p></div>
+    <div class="step"><h3>Messaggi in ritardo</h3><p>Fatto: partiti con il riepilogo delle 19:00, coda vuota.</p></div>
+    <div class="step"><h3>Titolare delle pratiche</h3><p><code>pk-agenti pratica note</code> mette in automatico il nome dell'agente; riempire le 11 aperte.</p></div>
+    <div class="step"><h3>Mittente nella coda</h3><p>notifica-fondatore passa il nome dell'agente invece di «sistema».</p></div>
+    <div class="step"><h3>Registro del filtro</h3><p>Una riga per run, non una per ogni giro di valutazione.</p></div>
+    <div class="step"><h3>Allineamento pk-n8n</h3><p>Chi copia notifica-fondatore su pk-n8n deve copiare anche i moduli che importa: oggi è mancato <code>guardia_lingua_141</code>.</p></div>
+  </div>
+</section>
+
+<section id="decidi">
+  <h2>Cosa mi serve da te</h2>
+  <div class="card dec"><p><b>Stato:</b> modificato solo <code>guardia_lingua_141.py</code> su pk-n8n (copiato da leobox). Il resto è in sola lettura.</p><ol>
+    <li><b>Correggo lo schedulatore adesso</b>, prima del giro delle 07:30 di domani?</li>
+    <li><b>Il filtro con 10 motivi resta acceso?</b> È stato acceso alle 12:12 da KRE-24601. L'agente scrive «ok Eros TG 10291», ma non l'ho verificato.</li>
+    <li><b>Faccio le altre 4 correzioni</b> (titolare, mittente, registro, allineamento)?</li>
+  </ol></div>
+  <div class="card" style="margin-top:16px"><h3>Cosa NON è verificato</h3><ul style="margin:8px 0 0;padding-left:18px;font-size:14px">
+    <li><b>Perché Paperclip era lento alle 07:30:</b> probabile accumulo di timer alla stessa ora (IPOTESI).</li>
+    <li><b>Effetto del filtro sui token:</b> manca la misura di 48 ore della sentinella (F8). I numeri giornalieri cambiano molto anche per altri motivi.</li>
+    <li><b>KRE-23885:</b> non so se la revisione con il difetto bloccante andava davvero passata a Boss subito.</li>
+    <li><b>Approvazione di Eros al filtro attivo:</b> riportata in un commento dell'agente, non controllata su Telegram.</li>
+  </ul></div>
+</section>
+
+<footer><p><b>Fonti (16/12/2026).</b> pk-db <code>pk_agenti</code>: promemoria, coda_uscita, ricevute, run_log, pratiche. Postgres Paperclip :54329: heartbeat_runs (status, error_code), cost_events. <code>~/.local/state/pk/filtro-risvegli.jsonl</code>. Registro del ponte <code>ponte-paperclip/registro/ponte.jsonl</code> (07:30:58). journalctl di <code>pk-outbox-riepilogo</code> su pk-n8n. Drop-in <code>paperclipai.service.d/80-filtro-risvegli.conf</code>. Sorgente <code>n8n/schedulatore-promemoria.json</code>, nodo «Gestisci promemoria».</p></footer>
+</div>
+</body>
+</html>
