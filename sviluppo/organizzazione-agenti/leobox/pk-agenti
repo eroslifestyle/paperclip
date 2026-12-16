@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -96,6 +97,26 @@ def solo_agente():
     if SOLO_AGENTE_ENV not in os.environ:
         return None
     return valida_uuid(os.environ[SOLO_AGENTE_ENV])
+
+
+PAPERCLIP_AGENTI_API = "http://127.0.0.1:3100/api/agents/{}"
+TIMEOUT_NOME_AGENTE_S = 3
+TITOLARE_MAX = 100
+
+
+def nome_agente_da_api(agent_id):
+    """Nome dell'agente dall'API Paperclip locale. Timeout corto, ogni errore = None (la CLI resta funzionante)."""
+    try:
+        with urllib.request.urlopen(
+            PAPERCLIP_AGENTI_API.format(agent_id), timeout=TIMEOUT_NOME_AGENTE_S
+        ) as risposta:
+            dati = json.loads(risposta.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    nome = dati.get("name") if isinstance(dati, dict) else None
+    if not isinstance(nome, str) or not nome.strip():
+        return None
+    return nome.strip()[:TITOLARE_MAX]
 
 
 # ---------- SQL e tempo ----------
@@ -462,8 +483,9 @@ def cmd_pratica_note(args):
     solo = solo_agente()
     if solo and agente_id != solo:
         raise ErrorePk("pratica note: --agente diverso dal tuo")
+    titolare = args.titolare if args.titolare is not None else nome_agente_da_api(agente_id)
     campi = [
-        ("titolare", valida_testo("titolare", args.titolare, 100)),
+        ("titolare", valida_testo("titolare", titolare, TITOLARE_MAX)),
         ("fatto", args.fatto),
         ("decisioni", args.decisioni),
         ("resta", args.resta),
@@ -471,7 +493,11 @@ def cmd_pratica_note(args):
     passati = [(nome, val) for nome, val in campi if val is not None]
     colonne = ["ticket", "titolare_agent_id"] + [nome for nome, _ in passati]
     valori = [lit(ticket), lit(agente_id)] + [lit(val) for _, val in passati]
-    aggiornamenti = [f"{nome} = {lit(val)}" for nome, val in passati]
+    # il titolare non si sovrascrive: una pratica con titolare lo conserva, una con titolare NULL lo riceve
+    aggiornamenti = [
+        f"{nome} = COALESCE({nome}, {lit(val)})" if nome == "titolare" else f"{nome} = {lit(val)}"
+        for nome, val in passati
+    ]
     if args.esito:
         colonne.append("ultimo_esito_at")
         valori.append("UTC_TIMESTAMP()")
