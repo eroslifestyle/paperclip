@@ -1,0 +1,173 @@
+--- a/server/dist/services/heartbeat/pk-filtro-risvegli.js
++++ b/server/dist/services/heartbeat/pk-filtro-risvegli.js
+@@ -1,5 +1,5 @@
+ // pk-filtro-risvegli (patch filtro-risvegli.py): logica pura del filtro, nessun accesso al DB.
+-import { appendFile, mkdir } from "node:fs/promises";
++import { appendFile, mkdir, rename, stat } from "node:fs/promises";
+ import { homedir } from "node:os";
+ import path from "node:path";
+ 
+@@ -12,7 +12,7 @@
+     const t = String(body ?? "");
+     if (t.includes("?") || t.includes("@") || t.startsWith("💬"))
+         return true;
+-    if (/\b(RICHIESTA|DOMANDA|BLOCCO|ORDINE|ORDINI|URGENTE|SOLLECITO|DECISO DA BOSS|ATTESA|FAI|FERMA|FERMATI|CORREGGI|RIFAI|PROCEDI|ESEGUI|RIPARTI|CAMBIA|RIVEDI|AGGIUNGI|TOGLI|CONTROLLA|VERIFICA|SISTEMA|CHIUDI|RIAPRI|RIFA|ANNULLA|STOP|DEVI|DOVETE|PER FAVORE|SERVE)\b/i.test(t))
++    if (/\b(RICHIESTA|DOMANDA|BLOCC\w*|ORDINE|ORDINI|URGENTE|DIFETT\w*|SOLLECIT\w*|VUOLE|DECISO DA BOSS|ATTESA|FAI|FERMA|FERMATI|CORREGGI|RIFAI|PROCEDI|ESEGUI|RIPARTI|CAMBIA|RIVEDI|AGGIUNGI|TOGLI|CONTROLLA|VERIFICA|SISTEMA|CHIUDI|RIAPRI|RIFA|ANNULLA|STOP|DEVI|DOVETE|PER FAVORE|SERVE)\b/i.test(t))
+         return true;
+     const m = t.match(/Serve da te:\s*([^\n]*)/i);
+     if (m && !/^\s*(nessuno|nulla|niente|-|—|n\/a|no)\b/i.test(m[1] ?? "") && (m[1] ?? "").trim().length > 0)
+@@ -96,14 +96,29 @@
+     }
+ }
+ 
++// Rotazione semplice: sopra PK_LOG_MAX_BYTES il log va in .1 (sovrascrive il precedente). Errori di stat ignorati.
++export const PK_LOG_MAX_BYTES = 50 * 1024 * 1024;
++async function pkRuotaLogSePieno() {
++    try {
++        const { size } = await stat(PK_FILTRO_LOG);
++        if (size > PK_LOG_MAX_BYTES)
++            await rename(PK_FILTRO_LOG, PK_FILTRO_LOG + ".1");
++    }
++    catch {
++        // file assente o non leggibile: nessuna rotazione
++    }
++}
++
+ export async function pkRegistraFiltro(record) {
+     try {
+         const firma = JSON.stringify([record.motivo, record.scartato]);
+         if (pkUltimaDecisionePerRun.get(record.runId) === firma)
+             return;
++        // Memorizzo PRIMA dell'await: due passate di claim in parallelo non scrivono due volte la stessa decisione.
++        pkMemorizzaDecisione(record.runId, firma);
+         await mkdir(path.dirname(PK_FILTRO_LOG), { recursive: true });
++        await pkRuotaLogSePieno();
+         await appendFile(PK_FILTRO_LOG, JSON.stringify({ at: new Date().toISOString(), ...record }) + "\n");
+-        pkMemorizzaDecisione(record.runId, firma);
+     }
+     catch {
+         // fail-open: un errore di log non blocca il dispatch
+@@ -149,17 +164,26 @@
+ // pk-nessuna-azione (16/12/2026, decisione Eros): niente risveglio automatico se l'ultimo run dello stesso agente
+ // sullo stesso ticket ha scritto «nessuna azione» e da allora nessuna persona ha commentato. Mai su assegnazioni
+ // ne' quando il controllo precedente ha riconosciuto un evento vero.
+-export const PK_NESSUNA_AZIONE_RE = /nessuna azione|niente da fare|nulla da fare|nessuna novit/i;
+-export const PK_EVENTI_VERI = new Set(["blocchi tutti risolti", "figli tutti chiusi", "commento di utente o non leggibile", "commento con domanda o ordine", "commento con ordine o menzione", "assegnazione"]);
++export const PK_NESSUNA_AZIONE_RE = /^\s*(?:\*\*)?\s*(?:nessuna azione|niente da fare|nulla da fare|nessuna novit\S*)(?!\s+(?:su|sul|sulla|sui|verso|da parte|fisic))/i;
++// Scadenza: dopo questo tempo dall'ultimo run concluso il risveglio automatico torna a passare.
++export const PK_NESSUNA_AZIONE_SCADENZA_MS = 6 * 3600_000;
++export const PK_EVENTI_VERI = new Set(["blocchi tutti risolti", "figli tutti chiusi", "commento di utente o non leggibile", "commento con domanda o ordine", "commento con ordine o menzione", "assegnazione", "richiesta utente"]);
+ export function pkDecidiNessunaAzione(f) {
+-    if (f.reason === "issue_assigned")
++    if (f.actor === "user")
++        return null;
++    if (f.reason === "issue_assigned" || f.reason === "issue_monitor_due")
+         return null;
+     if (f.esitoPrecedente && PK_EVENTI_VERI.has(f.esitoPrecedente.motivo))
+         return null;
+     if ((f.commentiUmaniDopo ?? 0) > 0)
+         return null;
++    if (f.ultimoRunFinito) {
++        const fineMs = new Date(f.ultimoRunFinito).getTime();
++        if (Number.isFinite(fineMs) && Date.now() - fineMs > PK_NESSUNA_AZIONE_SCADENZA_MS)
++            return null;
++    }
+     const corpi = Array.isArray(f.commentiUltimoRun) ? f.commentiUltimoRun : [];
+-    if (!corpi.some((b) => PK_NESSUNA_AZIONE_RE.test(String(b ?? ""))))
++    if (corpi.length === 0 || !corpi.every((b) => PK_NESSUNA_AZIONE_RE.test(String(b ?? ""))))
+         return null;
+     return { scarta: true, motivo: "ultimo run: nessuna azione, nessun commento di persone dopo" };
+ }
+--- a/server/dist/services/heartbeat/queue.js
++++ b/server/dist/services/heartbeat/queue.js
+@@ -2,6 +2,20 @@
+ import { connectionIntentService } from "../connection-intents.js";
+ import { verifyBlockerStallWake } from "../recovery/blocker-stall-wakeups.js";
+ import { pkFiltroModo, pkFiltroReasons, pkDecidiFiltro, pkDecidiPasso, PK_PASSO_REASONS, pkDecidiAttesa, PK_ATTESA_REASONS, pkRegistraFiltro, pkDecidiNessunaAzione } from "./pk-filtro-risvegli.js";
++// pk-filtro-risvegli (A9): run gia' cancellati dal filtro. Per 60 s lo stesso run non entra due volte in deferredCancellations.
++const PK_GIA_SCARTATI_MS = 60_000;
++const pkGiaScartati = new Map();
++function pkSegnaScartato(runId, now = Date.now()) {
++    for (const [id, at] of pkGiaScartati) {
++        if (now - at >= PK_GIA_SCARTATI_MS)
++            pkGiaScartati.delete(id);
++    }
++    pkGiaScartati.set(runId, now);
++}
++function pkGiaScartato(runId, now = Date.now()) {
++    const at = pkGiaScartati.get(runId);
++    return at !== undefined && now - at < PK_GIA_SCARTATI_MS;
++}
+ import { CONTEXT_COMPACTION_WAKE_REASON, ContextCompactionError, isContextCompactionRun, readContextCompactionRequest } from "../context-compaction.js";
+ import { isProcessRunAdmissionClosed, isReattachPhaseActive as isProcessReattachPhaseActive } from "./run-admission.js";
+ import { continueFreshInTransaction, hasPendingFreshContinuation, isFreshIsolatedContinuationWake, settleCoalescedFreshContinuationHolds } from "../fresh-continuation-fallback.js";
+@@ -1979,7 +1993,7 @@
+                         const pkIssueId = pkWake?.payload?.issueId ?? pkRun.contextSnapshot?.issueId ?? null;
+                         if (!pkWake || !pkIssueId || !pkFiltroReasonSet.has(pkWake.reason))
+                             continue;
+-                        const [pkUltimo] = await db.select({ id: heartbeatRuns.id, finishedAt: heartbeatRuns.finishedAt }).from(heartbeatRuns).where(and(eq(heartbeatRuns.agentId, pkRun.agentId), eq(heartbeatRuns.issueId, pkIssueId), ne(heartbeatRuns.id, pkRun.id), inArray(heartbeatRuns.status, ["succeeded", "failed", "cancelled", "interrupted", "timed_out"]), sql `${heartbeatRuns.finishedAt} is not null`)).orderBy(desc(heartbeatRuns.finishedAt)).limit(1);
++                        const [pkUltimo] = await db.select({ id: heartbeatRuns.id, finishedAt: heartbeatRuns.finishedAt, startedAt: heartbeatRuns.startedAt }).from(heartbeatRuns).where(and(eq(heartbeatRuns.agentId, pkRun.agentId), eq(heartbeatRuns.issueId, pkIssueId), ne(heartbeatRuns.id, pkRun.id), inArray(heartbeatRuns.status, ["succeeded", "failed", "cancelled", "interrupted", "timed_out"]), sql `${heartbeatRuns.finishedAt} is not null`, sql `coalesce(${heartbeatRuns.errorCode}, '') not like 'pk_filtro%'`, sql `${heartbeatRuns.startedAt} is not null`)).orderBy(desc(heartbeatRuns.finishedAt)).limit(1);
+                         const pkUltimoFinito = pkUltimo?.finishedAt ?? null;
+                         let pkCommentiNuovi = 0;
+                         let pkTicketAt = null;
+@@ -2028,7 +2042,7 @@
+                                 }
+                             }
+                             pkEsito = pkDecidiPasso({ reason: pkWake.reason, actor: pkWake.actor, invocationSource: pkRun.invocationSource, issueId: pkIssueId, issueStatus: pkIssX?.status ?? null, blockersAperti: pkBloccanti, figliAperti: pkFigli, commenti: pkComm });
+-                            if (!pkEsito.scarta && pkWake.reason === "issue_commented")
++                            if (!pkEsito.scarta && pkWake.reason === "issue_commented" && pkEsito.motivo !== "commento con domanda o ordine")
+                                 pkEsito = pkDecidiAttesa({ reason: "issue_commented", actor: pkWake.actor, invocationSource: pkRun.invocationSource, issueId: pkIssueId, issueStatus: pkIssX?.status ?? null, commenti: pkComm });
+                         }
+                         else
+@@ -2036,8 +2050,9 @@
+                         // pk-nessuna-azione:inizio
+                         if (!pkEsito.scarta && pkUltimo?.id && pkUltimoFinito) {
+                             const pkCorpiUltimo = await db.select({ body: issueComments.body }).from(issueComments).where(and(eq(issueComments.issueId, pkIssueId), eq(issueComments.createdByRunId, pkUltimo.id), isNull(issueComments.deletedAt)));
+-                            const [pkUmani] = await db.select({ n: sql `count(*)::int` }).from(issueComments).where(and(eq(issueComments.issueId, pkIssueId), gt(issueComments.createdAt, pkUltimoFinito), sql `${issueComments.authorUserId} is not null`, isNull(issueComments.deletedAt)));
+-                            const pkNa = pkDecidiNessunaAzione({ reason: pkWake.reason, esitoPrecedente: pkEsito, commentiUltimoRun: pkCorpiUltimo.map((r) => r.body), commentiUmaniDopo: Number(pkUmani?.n ?? 0) });
++                            // A4: i commenti umani contano dall'inizio dell'ultimo run, non dalla fine
++                            const [pkUmani] = await db.select({ n: sql `count(*)::int` }).from(issueComments).where(and(eq(issueComments.issueId, pkIssueId), gt(issueComments.createdAt, pkUltimo.startedAt ?? pkUltimoFinito), sql `${issueComments.authorUserId} is not null`, isNull(issueComments.deletedAt)));
++                            const pkNa = pkDecidiNessunaAzione({ reason: pkWake.reason, actor: pkWake.actor, esitoPrecedente: pkEsito, commentiUltimoRun: pkCorpiUltimo.map((r) => r.body), commentiUmaniDopo: Number(pkUmani?.n ?? 0), ultimoRunFinito: pkUltimoFinito });
+                             if (pkNa)
+                                 pkEsito = pkNa;
+                         }
+@@ -2047,10 +2062,13 @@
+                         await pkRegistraFiltro({ modo: pkFiltroModoAttivo, agentId: pkRun.agentId, issueId: pkIssueId, reason: pkWake.reason, runId: pkRun.id, ultimoRunFinito: pkUltimoFinito ? new Date(pkUltimoFinito).toISOString() : null, motivo: pkEsito.motivo, scartato: pkFiltroModoAttivo === "1" });
+                         if (pkFiltroModoAttivo === "1") {
+                             pkDaScartare.add(pkRun.id);
+-                            deferredCancellations.push(async () => {
+-                                await cancelRunInternal(pkRun.id, "pk-filtro: nessuna novità", { errorCode: "pk_filtro_nessuna_novita" });
+-                                await setWakeupStatus(pkRun.wakeupRequestId, "skipped", { finishedAt: new Date(), error: "pk-filtro: nessuna novità" });
+-                            });
++                            if (!pkGiaScartato(pkRun.id)) {
++                                pkSegnaScartato(pkRun.id);
++                                deferredCancellations.push(async () => {
++                                    await cancelRunInternal(pkRun.id, "pk-filtro: nessuna novità", { errorCode: "pk_filtro_nessuna_novita" });
++                                    await setWakeupStatus(pkRun.wakeupRequestId, "skipped", { finishedAt: new Date(), error: "pk-filtro: nessuna novità" });
++                                });
++                            }
+                         }
+                     }
+                     catch (pkErr) {
+--- a/adapter-utils/dist/acpx-engine/execute.js
++++ b/adapter-utils/dist/acpx-engine/execute.js
+@@ -2470,11 +2470,18 @@
+         const pkW = { ...context.paperclipWake };
+         if (asString(context.paperclipSessionHandoffMarkdown, "").includes("Issue continuation summary:"))
+             pkW.continuationSummary = null;
+-        const pkEc = pkW.executionContinuation, pkMax = asNumber(process.env.PK_AVVIO_LEGGERO_MESSAGGI, 8);
++        // A10: la variabile d'ambiente è una stringa, asNumber la scartava sempre; qui il parsing è esplicito
++        const pkMaxRaw = Number.parseInt(process.env.PK_AVVIO_LEGGERO_MESSAGGI ?? "", 10);
++        const pkMax = Number.isFinite(pkMaxRaw) && pkMaxRaw > 0 ? pkMaxRaw : 8;
++        const pkEc = pkW.executionContinuation;
+         if (pkEc && Array.isArray(pkEc.messages) && pkEc.messages.length > pkMax) {
+             const pkCoda = pkEc.messages.slice(-pkMax);
+             const pkObiettivo = pkEc.messages.filter((m) => m?.id && m.id === pkEc.objectiveSource?.id && !pkCoda.includes(m));
+             pkW.executionContinuation = { ...pkEc, messages: [...pkObiettivo, ...pkCoda] };
++            // A11: il prompt dice «History is complete»: dichiaro che lo storico è stato accorciato
++            const pkTolti = pkEc.messages.length - pkW.executionContinuation.messages.length;
++            context.paperclipSessionHandoffMarkdown = [asString(context.paperclipSessionHandoffMarkdown, ""),
++                `Nota: storico ridotto, ${pkTolti} messaggi più vecchi omessi. Leggi i commenti del ticket se ti serve il contesto precedente.`].filter(Boolean).join("\n");
+         }
+         context.paperclipWake = pkW;
+     }

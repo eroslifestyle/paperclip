@@ -1,0 +1,395 @@
+--- /mnt/nvme2/projects/Progetti/PragmaKreative/marketing/libreria/strumenti/controllo-stato-fine-run.py.prima-audit-20261216	2026-12-16 21:15:15.638969915 +0100
++++ /mnt/nvme2/projects/Progetti/PragmaKreative/marketing/libreria/strumenti/controllo-stato-fine-run.py	2026-12-16 21:39:17.299776979 +0100
+@@ -1,18 +1,20 @@
+ #!/usr/bin/env python3
+ """Controllo stato fine run Paperclip (senza IA).
+ 
+-A) Lavoro senza stato: run 'succeeded' delle ultime 24 h con un commento di lavoro (non 'nessuna azione')
+-   e nessun cambio di stato verso uno stato diverso da in_progress.
+-B) In lavorazione orfano: ticket in_progress assegnato ad agente, nessun run queued/running,
++A) Lavoro senza stato: per ticket, l'ultimo run 'succeeded' delle ultime 24 h con un commento di lavoro
++   (non 'nessuna azione'), ticket ancora todo/in_progress e nessun cambio di stato recente.
++B) In lavorazione orfano: ticket in_progress assegnato ad agente, nessun run attivo,
+    ultimo run finito da piu' di ORE_ORFANO ore.
+-Scrive controllo-stato-AAAA-MM-GG.md nella cartella OUT del modello e apre UN ticket (AutomationEngineer)
+-idempotente sul titolo. La password PG arriva da secret run paperclip-db e mai stampata.
++Scrive controllo-stato-AAAA-MM-GG.md nella cartella OUT del modello. Apre UN ticket (AutomationEngineer)
++per giorno; se esiste gia' un ticket aperto con il prefisso, aggiunge un commento invece di aprirne uno nuovo.
++La password PG arriva da secret run paperclip-db e mai stampata.
+ """
+ import datetime as D
+ import json
+ import os
+ import subprocess
+ import sys
++import urllib.error
+ import urllib.request
+ from collections import Counter
+ from pathlib import Path
+@@ -26,44 +28,52 @@
+ OUT = Path(__file__).resolve().parents[2] / "agenzia" / "report-token"
+ ANTEPRIMA_MAX = 120
+ ORE_ORFANO = 6
+-FILTRO_TITOLO = "AND i.title NOT LIKE '[Custode]%' AND i.title NOT LIKE 'BLOCCO:%'"
+-
+-SQL_A = f"""
++PREFISSO_TICKET = "Controllo stato fine run"
++FILTRO_TITOLO = (f"AND i.title NOT LIKE '[Custode]%' AND i.title NOT LIKE 'BLOCCO:%' "
++                 f"AND i.title NOT LIKE '{PREFISSO_TICKET} %'")
++
++# Un caso per ticket: l'ultimo run riuscito. Il ticket deve essere ancora aperto (todo/in_progress)
++# e non deve avere cambi di stato recenti. Le negazioni ('NON fatto', 'nessun invio') non contano come lavoro.
++SQL_A = rf"""
+ WITH r AS (
+-  SELECT id, agent_id, issue_id FROM heartbeat_runs
++  SELECT DISTINCT ON (issue_id) id, agent_id, issue_id, COALESCE(finished_at, created_at) AS quando
++  FROM heartbeat_runs
+   WHERE status = 'succeeded' AND issue_id IS NOT NULL
+     AND COALESCE(finished_at, created_at) > now() - interval '24 hours'
++  ORDER BY issue_id, COALESCE(finished_at, created_at) DESC
+ ), c AS (
+-  SELECT DISTINCT ON (r.id) r.id AS run_id, r.issue_id, r.agent_id,
++  SELECT DISTINCT ON (r.issue_id) r.id AS run_id, r.issue_id, r.agent_id, r.quando,
+          split_part(cm.body, chr(10), 1) AS prima_riga
+   FROM r JOIN issue_comments cm ON cm.created_by_run_id = r.id AND cm.deleted_at IS NULL
+   WHERE cm.body !~* 'nessuna azione|niente da fare|nulla da fare|nessuna novit'
+-    AND cm.body !~ 'ATTESA|BLOCCO:'  -- attese e blocchi dichiarati non sono «lavoro senza stato»
++    AND cm.body !~ 'ATTESA|BLOCCO:'
+     AND cm.body ~* 'fatto|completat|corrett|aggiunt|creat|deploy|fix|pubblicat|inviat|caricat|consegnat|generat|aggiornat'
+-  ORDER BY r.id, cm.created_at
++    AND cm.body !~* '(^|[^a-z])(non|nessun[a-z]*)\s+([a-z]+\s+)?(fatto|inviat|creat|completat)'
++    AND cm.body !~* 'non (è |e'' )?(stato )?(fatto|completat)'
++  ORDER BY r.issue_id, cm.created_at
+ )
+-SELECT c.run_id, i.identifier, a.name, translate(c.prima_riga, chr(9) || chr(13), '  ')
++SELECT c.run_id, COALESCE(i.identifier, i.id::text), a.name, translate(c.prima_riga, chr(9) || chr(13), '  ')
+ FROM c JOIN issues i ON i.id = c.issue_id JOIN agents a ON a.id = c.agent_id
+-WHERE true {FILTRO_TITOLO}
++WHERE i.status IN ('todo', 'in_progress') {FILTRO_TITOLO}
+   AND NOT EXISTS (
+     SELECT 1 FROM activity_log l
+-    WHERE l.run_id = c.run_id AND l.action = 'issue.updated' AND l.entity_type = 'issue'
+-      AND l.details->'changes'->'status'->>'to' IS NOT NULL
+-      AND l.details->'changes'->'status'->>'to' <> 'in_progress')
+-ORDER BY i.identifier
++    WHERE l.entity_id = c.issue_id::text AND l.action = 'issue.updated'
++      AND l.details->'changes'->'status' IS NOT NULL
++      AND l.created_at >= c.quando - interval '1 hour')
++ORDER BY 2
+ """
+ 
+ SQL_B = f"""
+-SELECT i.identifier, a.name, max(r.finished_at)
++SELECT COALESCE(i.identifier, i.id::text), a.name, max(r.finished_at)
+ FROM issues i
+ JOIN agents a ON a.id = i.assignee_agent_id
+ JOIN heartbeat_runs r ON r.issue_id = i.id AND r.finished_at IS NOT NULL
+ WHERE i.status = 'in_progress' {FILTRO_TITOLO}
+   AND NOT EXISTS (SELECT 1 FROM heartbeat_runs x
+-                  WHERE x.issue_id = i.id AND x.status IN ('running', 'queued'))
+-GROUP BY i.identifier, a.name
++                  WHERE x.issue_id = i.id AND x.status IN ('running', 'queued', 'scheduled_retry'))
++GROUP BY i.id, i.identifier, a.name
+ HAVING max(r.finished_at) < now() - interval '{ORE_ORFANO} hours'
+-ORDER BY i.identifier
++ORDER BY 1
+ """
+ 
+ 
+@@ -108,26 +118,43 @@
+ 
+ def api(metodo, percorso, corpo=None):
+     intestazioni = {"Content-Type": "application/json"}
+-    if "PAPERCLIP_API_KEY" in __import__("os").environ:
+-        intestazioni["Authorization"] = "Bearer " + __import__("os").environ["PAPERCLIP_API_KEY"]
++    chiave = os.environ.get("PAPERCLIP_API_KEY")
++    if chiave:
++        intestazioni["Authorization"] = "Bearer " + chiave
+     dati = json.dumps(corpo).encode() if corpo is not None else None
+     richiesta = urllib.request.Request(API + percorso, method=metodo, data=dati, headers=intestazioni)
+     with urllib.request.urlopen(richiesta, timeout=30) as risposta:
+         return json.load(risposta)
+ 
+ 
+-def apri_ticket(casi, percorso, oggi):
+-    titolo = f"Controllo stato fine run {oggi}: {len(casi)} casi"
+-    esistenti = api("GET", f"/companies/{COMPANY}/issues?status=todo,in_progress,blocked,in_review,done&limit=2000")
+-    esistenti = esistenti if isinstance(esistenti, list) else esistenti.get("issues", [])
+-    if any(i["title"] == titolo for i in esistenti):
+-        return "ticket gia' aperto, nessun duplicato"
++def ticket_di_oggi(oggi, password):
++    # Qualsiasi stato: se il ticket del giorno esiste già non se ne apre un altro.
++    return interroga(f"SELECT identifier FROM issues WHERE title LIKE '{PREFISSO_TICKET} {oggi}%' LIMIT 1",
++                     password)
++
++
++def ticket_aperto(password):
++    righe = interroga(f"SELECT id, identifier FROM issues WHERE title LIKE '{PREFISSO_TICKET} %' "
++                      "AND status NOT IN ('done', 'cancelled') ORDER BY created_at DESC LIMIT 1", password)
++    return righe[0] if righe else None
++
++
++def apri_ticket(casi, percorso, oggi, password):
++    if ticket_di_oggi(oggi, password):
++        return "ticket di oggi gia' presente, nessuna azione"
+     per_agente = ", ".join(f"{nome} {n}" for nome, n in Counter(c["agente"] for c in casi).most_common())
++    riepilogo = f"Rapporto: {percorso}. Casi: {len(casi)}. Per agente: {per_agente}. "
++    istruzione = ("Per ogni caso scrivi lo stato esplicito: done, in_review, in_progress, blocked "
++                  "o commento 'nessuna azione'.")
++    aperto = ticket_aperto(password)
++    if aperto:
++        ticket_id, identifier = aperto
++        api("POST", f"/issues/{ticket_id}/comments",
++            {"body": f"Rapporto {oggi}: {len(casi)} casi. {riepilogo}{istruzione}"})
++        return f"commento sul ticket aperto {identifier}"
+     api("POST", f"/companies/{COMPANY}/issues", {
+-        "title": titolo, "status": "todo", "assigneeAgentId": AUTOMATION,
+-        "description": f"Rapporto: {percorso}. Per agente: {per_agente}. "
+-                       "Per ogni caso scrivi lo stato esplicito: done, in_review, in_progress, blocked "
+-                       "o commento 'nessuna azione'."})
++        "title": f"{PREFISSO_TICKET} {oggi}: {len(casi)} casi", "status": "todo",
++        "assigneeAgentId": AUTOMATION, "description": riepilogo + istruzione})
+     return "ticket aperto"
+ 
+ 
+@@ -144,8 +171,13 @@
+         return 0
+     percorso = scrivi_rapporto(casi, oggi)
+     print(f"rapporto {percorso}")
+-    if casi:
+-        print(apri_ticket(casi, percorso, oggi))
++    if not casi:
++        return 0
++    try:
++        print(apri_ticket(casi, percorso, oggi, password))
++    except (urllib.error.URLError, OSError, subprocess.SubprocessError) as errore:
++        print(f"errore ticket controllo stato: {errore}", file=sys.stderr)
++        return 1
+     return 0
+ 
+ 
+--- /home/mrxxx/.claude/scripts/sentinella-token.py.prima-audit-20261216	2026-12-16 21:15:06.741119938 +0100
++++ /home/mrxxx/.claude/scripts/sentinella-token.py	2026-12-16 21:40:28.702220902 +0100
+@@ -64,10 +64,20 @@
+     return mod
+ 
+ 
++class DbErrore(Exception):
++    """Database Paperclip non leggibile: password assente o psql con returncode != 0."""
++
++
+ def psql(query):
+-    out = subprocess.run([PSQL, "-h", "127.0.0.1", "-p", "54329", "-U", "paperclip", "-d", "paperclip",
+-                          "-tA", "-F", "\t", "-c", query], capture_output=True, text=True, timeout=60,
+-                         env={"PGPASSWORD": os.environ.get("PGPASSWORD", ""), "PATH": "/usr/bin:/bin"})
++    pw = os.environ.get("PGPASSWORD")
++    if not pw:
++        raise DbErrore("PGPASSWORD assente: avviare con secret run paperclip-db")
++    out = subprocess.run([PSQL, "-X", "-w", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", "54329",
++                          "-U", "paperclip", "-d", "paperclip", "-tA", "-F", "\t", "-c", query],
++                         capture_output=True, text=True, timeout=60,
++                         env={"PGPASSWORD": pw, "PATH": "/usr/bin:/bin"})
++    if out.returncode != 0:
++        raise DbErrore(f"psql rc={out.returncode}: {out.stderr.strip()[-200:]}")
+     return [r.split("\t") for r in out.stdout.splitlines() if r.strip()]
+ 
+ 
+@@ -80,7 +90,7 @@
+ 
+ 
+ def attivo(unit, timer=False):
+-    r = subprocess.run(["systemctl", "--user", "is-active", unit], capture_output=True, text=True)
++    r = subprocess.run(["systemctl", "--user", "is-active", unit], capture_output=True, text=True, timeout=15)
+     return r.stdout.strip() == "active"
+ 
+ 
+@@ -103,13 +113,33 @@
+                           "coalesce(sum(case when model like '%opus%' then input_tokens+cache_read_tokens+cache_creation_tokens end),0)"
+                           " from usage_events where source='claude_code' and ts>=?", (t0,)).fetchone()
+     m["globale.quota_opus"] = round(opus / tot, 4) if tot else 0
+-    run = psql("select count(*), count(distinct agent_id), count(*) filter (where status='failed') "
+-               "from heartbeat_runs where started_at > now() - interval '1 hour'")
++    try:
++        run = psql("select count(*), count(distinct agent_id), count(*) filter (where status='failed') "
++                   "from heartbeat_runs where started_at > now() - interval '1 hour'")
++    except DbErrore:
++        run = []  # il problema db_irraggiungibile lo segnala controlla()
+     if run:
+         m["paperclip.run_ora"], m["paperclip.agenti_attivi"], m["paperclip.run_fallite"] = map(int, run[0])
+     return m, righe
+ 
+ 
++# Patch solo in lettura: marcatori di patch non ancora ripristinabili in modo idempotente (nessuna riparazione).
++SOLO_CONTROLLO = [
++    ("pk-nessuna-azione:inizio", "node_modules/@paperclipai/server/dist/services/heartbeat/queue.js"),
++    ("pk-avvio-leggero:inizio", "node_modules/@paperclipai/adapter-utils/dist/acpx-engine/execute.js"),
++]
++
++
++def controlla_marcatore(base, mark, rel):
++    f = os.path.join(base, rel)
++    if not os.path.exists(f):
++        return [("alta", f"patch_{mark}", f"patch {mark}: file assente ({rel})")]
++    with open(f, encoding="utf-8") as fh:
++        if mark not in fh.read():
++            return [("alta", f"patch_{mark}", f"patch {mark} mancante in {os.path.basename(base)}")]
++    return []
++
++
+ # ---------------------------------------------------------------- 2. CONTROLLA
+ def controlla():
+     p = []  # (gravità, chiave, testo)
+@@ -134,15 +164,19 @@
+     env = s.get("env", {})
+     if "DISABLE_AUTO_COMPACT" in env or "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" not in env:
+         p.append(("media", "compact_off", "compattazione automatica non impostata nei settings"))
++    base = os.path.realpath(os.path.join(H, ".paperclip/cli/current"))  # solo la versione che gira
+     for _, mark, rel in PATCH:
+-        for base in [os.path.realpath(os.path.join(H, ".paperclip/cli/current"))]:  # solo la versione che gira
+-            f = os.path.join(base, rel)
+-            if os.path.exists(f) and mark not in open(f, encoding="utf-8").read():
+-                p.append(("alta", f"patch_{mark}", f"patch {mark} mancante in {os.path.basename(base)}"))
+-    for codice, agente, n in psql("select i.identifier, a.name, count(*) from heartbeat_runs h join issues i on i.id=h.issue_id "
+-                                  "join agents a on a.id=h.agent_id where h.started_at>now()-interval '1 hour' "
+-                                  "group by 1,2 having count(*)>10 order by 3 desc limit 5"):
+-        p.append(("media", f"loop_{codice}", f"{codice} ({agente}): {n} run nell'ultima ora"))
++        p += controlla_marcatore(base, mark, rel)
++    for mark, rel in SOLO_CONTROLLO:
++        p += controlla_marcatore(base, mark, rel)
++    try:
++        for codice, agente, n in psql("select coalesce(i.identifier, i.id::text), a.name, count(*) from heartbeat_runs h "
++                                      "join issues i on i.id=h.issue_id "
++                                      "join agents a on a.id=h.agent_id where h.started_at>now()-interval '1 hour' "
++                                      "group by 1,2 having count(*)>10 order by 3 desc limit 5"):
++            p.append(("media", f"loop_{codice}", f"{codice} ({agente}): {n} run nell'ultima ora"))
++    except DbErrore as errore:
++        p.append(("alta", "db_irraggiungibile", f"database Paperclip non leggibile: {errore}"))
+     return p + controlla_sprechi()
+ 
+ 
+@@ -187,35 +221,69 @@
+ 
+ 
+ # ---------------------------------------------------------------- 5. RIPARA (solo idempotente)
++def marcatore_presente(percorso, mark):
++    try:
++        with open(percorso, encoding="utf-8") as fh:
++            return mark in fh.read()
++    except OSError:
++        return False
++
++
+ def ripara(problemi, prova):
+-    fatte = []
++    """Riapplica le patch mancanti e riavvia Paperclip solo se una riapplicazione è davvero riuscita
++    e non ci sono run attivi. Ritorna (fatte, problemi_nuovi)."""
++    fatte, extra = [], []
+     if prova:
+-        return fatte
+-    for script, mark, _ in PATCH:
+-        if any(k == f"patch_{mark}" for _, k, _ in problemi):
+-            r = subprocess.run(["python3", "-I", os.path.join(H, ".claude/scripts", script)],
+-                               capture_output=True, text=True, timeout=60)
+-            fatte.append(f"riapplicata {mark}: {r.stdout.strip().splitlines()[-1] if r.stdout else r.returncode}")
+-    if fatte:
+-        subprocess.run(["systemctl", "--user", "restart", "paperclipai.service"], timeout=120)
+-        fatte.append("paperclipai riavviato per caricare le patch")
+-    return fatte
++        return fatte, extra
++    base = os.path.realpath(os.path.join(H, ".paperclip/cli/current"))
++    da_riavviare = False
++    for script, mark, rel in PATCH:
++        if not any(k == f"patch_{mark}" for _, k, _ in problemi):
++            continue
++        r = subprocess.run([sys.executable, "-I", os.path.join(H, ".claude/scripts", script)],
++                           capture_output=True, text=True, timeout=60)
++        ok = r.returncode == 0 and marcatore_presente(os.path.join(base, rel), mark)
++        fatte.append(f"{'riapplicata' if ok else 'NON riapplicata'} {mark}")
++        da_riavviare = da_riavviare or ok
++    if da_riavviare:
++        try:
++            attivi = bool(psql("select count(*) from heartbeat_runs where status='running'")[0][0] != "0")
++            motivo = "run attivi"
++        except DbErrore:
++            attivi, motivo = True, "DB non leggibile"
++        if attivi:
++            extra.append(("alta", "riavvio_rimandato", f"patch riapplicata, riavvio rimandato: {motivo}"))
++        else:
++            try:
++                subprocess.run(["systemctl", "--user", "restart", "paperclipai.service"], timeout=360, check=False)
++                fatte.append("paperclipai riavviato per caricare le patch")
++            except subprocess.TimeoutExpired:
++                extra.append(("alta", "restart_timeout", "restart paperclipai oltre 360 s: verificare il servizio"))
++    return fatte, extra
+ 
+ 
+ # ---------------------------------------------------------------- avvisi e report
+ def avvisa(nuovi, riparazioni, prova):
++    """Ritorna True se l'avviso è inviato (o non c'è nulla da dire, o è prova); False se il notificatore rifiuta."""
+     if not nuovi and not riparazioni:
+-        return
+-    righe = ["[Organizzazione · Sentinella token]", ""] + [f"• {'🔴' if g == 'alta' else '🟠'} {t}" for g, _, t in nuovi]
+-    righe += [f"• 🔧 {r}" for r in riparazioni]
+-    righe += ["", "Report: ~/.local/share/sentinella-token/report.html · KRE-23720", "Serve da te: " +
+-              ("guardare i punti 🔴" if any(g == "alta" for g, _, _ in nuovi) else "niente")]
++        return True
++    alti = sum(1 for g, _, _ in nuovi if g == "alta")
++    # Il notificatore accetta max 6 righe: riepilogo compatto, niente elenco per punto.
++    righe = ["[Organizzazione · Sentinella token]", ""]
++    if nuovi:
++        testi = " · ".join(t[:120] for _, _, t in nuovi[:2])
++        coda = "…" if len(nuovi) > 2 else ""
++        righe.append(f"🔴 {alti} alti, 🟠 {len(nuovi) - alti} medi: {testi}{coda}")
++    if riparazioni:
++        righe.append("🔧 " + "; ".join(riparazioni)[:300])
++    righe += ["Report: ~/.local/share/sentinella-token/report.html · KRE-23720",
++              "Serve da te: " + ("guardare i punti 🔴" if alti else "niente")]
+     testo = "\n".join(righe)
+     if prova:
+         print(testo)
+-        return
++        return True
+     # KRE-23720 = ticket fisso degli allarmi token; i punti 🔴 partono subito con menzione, il resto va nel riepilogo
+-    grave = any(g == "alta" for g, _, _ in nuovi)
++    grave = alti > 0
+     extra = (["PK_RIEPILOGO_MATTINO_OFF=1"] if grave else [])
+     opz = (["--priorita", "urgente", "--menziona", "Eros"] if grave else [])
+     r = subprocess.run([SECRET, "run", "telegram-dispatcher", "--", "env", f"TELEGRAM_CHAT_ID={CHAT}",
+@@ -224,6 +292,8 @@
+                        env={**os.environ, "HOME": H}, capture_output=True, text=True, timeout=120)
+     if r.returncode != 0:  # prima falliva in silenzio (ticket mancante): ora l'errore finisce nel journal
+         print(f"avviso Telegram NON inviato: {(r.stderr or r.stdout).strip()[-300:]}", file=sys.stderr)
++        return False
++    return True
+ 
+ 
+ def report(metriche, problemi, righe):
+@@ -254,21 +324,23 @@
+     except (OSError, ValueError):
+         pass
+     problemi = controlla() + analizza(metriche, stato)
+-    riparazioni = ripara(problemi, prova)
++    riparazioni, extra = ripara(problemi, prova)
++    problemi += extra
+     visti = stato.setdefault("avvisati", {})
+     ora = time.time()
+     nuovi = [p for p in problemi if ora - visti.get(p[1], 0) > RIPETI_DOPO_S]
+-    avvisa(nuovi, riparazioni, prova)
++    inviato = avvisa(nuovi, riparazioni, prova)
+     if not prova:
+-        for p in nuovi:
+-            visti[p[1]] = ora
++        if inviato:  # un avviso non consegnato resta da ripetere al giro successivo
++            for p in nuovi:
++                visti[p[1]] = ora
+         json.dump(stato, open(path + ".tmp", "w"))
+         os.replace(path + ".tmp", path)
+         with open(os.path.join(OUT, "storico.jsonl"), "a") as fh:
+             fh.write(json.dumps({"ts": ora, "metriche": metriche, "problemi": [p[1] for p in problemi]}) + "\n")
+     report(metriche, problemi, righe)
+     print(f"indicatori {len(metriche)} · problemi {len(problemi)} (nuovi {len(nuovi)}) · riparazioni {len(riparazioni)}")
+-    return 0
++    return 0 if inviato else 1
+ 
+ 
+ if __name__ == "__main__":
