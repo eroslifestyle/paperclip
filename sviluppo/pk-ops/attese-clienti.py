@@ -60,8 +60,8 @@ TESTO_SOLLECITO = (
     "[attese-clienti] Terzo tentativo senza progressi su questo ticket "
     "(regola di Eros del 14/12/2026).\n"
     "- Se il ticket aspetta un cliente: mandagli ORA un solo messaggio di sollecito "
-    "nel suo canale abituale, poi metti il ticket `blocked` con il commento "
-    "`ATTESA CLIENTE: <chi> · <cosa> · sollecitato il <data>`. Niente monitor, niente altri controlli.\n"
+    "nel suo canale abituale (con notifica-fondatore.py --risposta-chat), poi lascia il ticket `in_progress` con il monitor `external_service` (nextCheckAt entro 24 h) e il commento "
+    "`ATTESA CLIENTE: <chi> · <cosa> · sollecitato il <data>`. Mai `blocked` senza ticket bloccante: viene rifiutato.\n"
     "- Se dopo 3 giorni il cliente non risponde, il ticket viene cancellato in automatico. "
     "Se risponde dopo, si apre un ticket nuovo.\n"
     "- Se il ticket NON aspetta un cliente: chiudilo `done` se è finito, "
@@ -269,10 +269,10 @@ def decidi_scadenza(dettaglio: dict | None, sollecito_dt: datetime, adesso: date
         return "rimuovi"
     if adesso - sollecito_dt < timedelta(hours=ORE_SCADENZA_SOLLECITO):
         return "attendi"
-    # Si cancella solo un'attesa cliente dichiarata: ticket blocked + «ATTESA CLIENTE» dopo il sollecito.
+    # 17/12: si cancella solo un'attesa cliente dichiarata: ticket in_progress (monitor external_service) o blocked + «ATTESA CLIENTE» dopo il sollecito.
     # Altrimenti (ticket che non aspettava un cliente, es. un ticket-contenitore) si toglie solo la voce.
     dichiarata = any(ts > sollecito_dt.timestamp() for ts in dettaglio["attese"])
-    return "cancella" if dettaglio["status"] == "blocked" and dichiarata else "rimuovi"
+    return "cancella" if dettaglio["status"] in ("blocked", "in_progress") and dichiarata else "rimuovi"
 
 
 def _rimuovi_voce(stato: dict, issue_id: str, voce: dict, ex: Esecuzione) -> None:
