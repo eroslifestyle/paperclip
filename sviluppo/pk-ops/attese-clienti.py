@@ -54,7 +54,7 @@ RE_ATTESA_INVARIATA = re.compile(
     re.IGNORECASE,
 )
 RE_PRIMI_80 = re.compile(r"nessuna azione|KRE-\d+ resta", re.IGNORECASE)
-RE_RISPOSTA_CLIENTE = re.compile(r"dal cliente .* da Telegram", re.IGNORECASE)
+RE_RISPOSTA_CLIENTE = re.compile(r"dal (?:cliente|team) .* da Telegram", re.IGNORECASE)  # 17/12: Giorgio e Uarda ora «team» (in NIPEC/PHD Giorgio e' anche il cliente)
 
 TESTO_SOLLECITO = (
     "[attese-clienti] Terzo tentativo senza progressi su questo ticket "
@@ -197,6 +197,8 @@ def leggi_run_per_ticket() -> dict[str, dict]:
     ticket: dict[str, dict] = {}
     query = SQL_RUN_RECENTI.replace("__LUNGHEZZA__", str(LUNGHEZZA_CORPO_SQL))
     for issue_id, identifier, title, agent_id, stato_run, presente, corpo in sql(query):
+        if not identifier:  # chat permanenti (es. «Chat with Boss») senza KRE-N: mai sollecitate (PATCH 422)
+            continue
         voce = ticket.setdefault(
             issue_id,
             {"identifier": identifier, "title": title, "agent_id": agent_id, "run": []},
