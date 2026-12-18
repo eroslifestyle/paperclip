@@ -35,6 +35,7 @@ Poi avvisa il Boss con un ticket (com'è stato fatto in KRE-25682).
 | Account personale di Eros | `~/.claude/.credentials.json`, `~/.claude.json` | MAI modificati. Per usarlo, il file condiviso diventa un SYMLINK verso `~/.claude/.credentials.json` |
 | Cassaforte account non attivi | `~/.paperclip/account-claude/<email>/{.credentials.json,profilo.json}` (mode 700/600) | ci finiscono i token dell'account che esce |
 | Chi altro legge il file condiviso | `sviluppo/pk-ops/risparmio-energetico.py` (`CREDENTIALS_PATH`) | segue da solo lo switch |
+| Segretarie (13, sandbox `bwrap`) | `PragmaKreative/marketing/libreria/sicurezza/scudo-segretarie/isolamento.py` → `CONFIG_RO` | nella sandbox esiste SOLO ciò che è montato: `CONFIG_RO` deve contenere sia `.claude/.credentials.json` sia `claude-agenti-config/.credentials.json`, altrimenti il link in `config-claude/` punta al vuoto → «Not logged in» su TUTTE le segretarie. `stato` lo controlla |
 
 **Rotazione dei refresh token** (il motivo di tutte le regole): a ogni refresh Anthropic invalida il refresh token precedente. Quindi:
 - una COPIA dei token diventa carta straccia appena l'originale fa un refresh → per questo lo script SPOSTA i token (cassaforte ↔ file condiviso), mai li copia;
@@ -50,6 +51,7 @@ Poi avvisa il Boss con un ticket (com'è stato fatto in KRE-25682).
 | Pochi agenti a caso, ogni tanto | race sul refresh: ~95 processi su un file senza lock (NON è l'account sbagliato) | `allinea --esegui` (fa clear-error) |
 | Tutti gli agenti, sistematico | token scaduto o revocato | `stato` → se `loggedIn` è falso o il refresh è scaduto: `login <email>` |
 | `stato` mostra profili misti o link `<14/14` | switch fatto a mano / a metà | `allinea --esegui` |
+| Solo le segretarie (Luna, Segreteria, Paola…), ripetuto; `claude auth status` fuori dalla sandbox dice loggedIn | il file a cui punta il link non è montato nella sandbox (`CONFIG_RO`, vedi sopra) | `stato` → riga «sandbox segretarie»; se KO aggiungere il percorso a `CONFIG_RO`, poi `allinea --esegui` |
 
 L'errore arriva da `acpx@0.12.0` (`_meta.jetbrains.air.sessionFailure`), che inoltra il «Not logged in» del CLI claude. Non va cercato nel codice di Paperclip.
 
@@ -65,3 +67,4 @@ L'errore arriva da `acpx@0.12.0` (`_meta.jetbrains.air.sessionFailure`), che ino
 ## Storico
 
 - 2026-12-18: flotta passata da giorgio (personale) a erosdegrande (KRE-25682). Il profilo di android era rimasto su giorgio: corretto con `allinea`.
+- 2026-12-18: dopo lo switch le 13 segretarie davano «Not logged in» (Segreteria 232 run falliti) perché i loro link ora puntavano a `claude-agenti-config/.credentials.json`, non montato nella sandbox. Corretto con KRE-25927 (`CONFIG_RO`, 18:32); Luna sbloccata con clear-error.

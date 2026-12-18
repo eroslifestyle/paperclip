@@ -26,6 +26,7 @@ PERSONAL_CREDS = f"{HOME}/.claude/.credentials.json"
 PERSONAL_JSON = f"{HOME}/.claude.json"
 VAULT = f"{PC}/account-claude"
 API = "http://127.0.0.1:3100/api"
+SANDBOX_ISOLAMENTO = "/mnt/nvme2/projects/Progetti/PragmaKreative/marketing/libreria/sicurezza/scudo-segretarie/isolamento.py"
 RUNNING_POLL_S = 15
 DEFAULT_WAIT_MIN = 15
 
@@ -223,6 +224,9 @@ def cmd_stato(_args):
     print("Profili .claude.json:", {k: len(v) for k, v in emails.items()})
     bad = [p for p in cred_links() if os.path.realpath(p) != os.path.realpath(CREDS)]
     print(f"Link credenziali: {len(cred_links()) - len(bad)}/{len(cred_links())} ok", bad or "")
+    iso = open(SANDBOX_ISOLAMENTO, encoding="utf-8").read() if os.path.exists(SANDBOX_ISOLAMENTO) else ""
+    sandbox_ok = '".claude/.credentials.json"' in iso and 'CONFIG_CONDIVISA}/.credentials.json"' in iso
+    print(f"Sandbox segretarie (CONFIG_RO monta le credenziali): {'ok' if sandbox_ok else 'KO, vedi runbook'}")
     print("Cassaforte:")
     for path in sorted(glob.glob(f"{VAULT}/*@*/.credentials.json")):
         ok, exp = refresh_valid(path)
