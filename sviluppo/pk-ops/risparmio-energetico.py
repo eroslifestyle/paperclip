@@ -36,7 +36,7 @@ PAPERCLIP_TIMEOUT_S = 60
 
 PSQL_BIN = "/opt/metasploit-framework/embedded/bin/psql"
 DB_HOST = "127.0.0.1"
-DB_PORT = "54329"
+DB_PORT = os.environ.get("PGPORT", "54330")  # KRE-25492: Paperclip su 127.0.0.1:54330
 DB_USER = "paperclip"
 DB_NAME = "paperclip"
 DB_TIMEOUT_S = 60
