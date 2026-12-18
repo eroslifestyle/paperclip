@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 # Soglia di percentuale del limite settimanale che attiva il risparmio.
 SOGLIA_PERCENT = 90.0
-CREDENTIALS_PATH = "/home/mrxxx/.claude/.credentials.json"
+CREDENTIALS_PATH = "/home/mrxxx/.paperclip/claude-agenti-config/.credentials.json"  # KRE-25527: la flotta usa erosdegrande, non piu' l'account personale del PC
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 USAGE_TIMEOUT_S = 20
 USAGE_BETA = "oauth-2025-04-20"
