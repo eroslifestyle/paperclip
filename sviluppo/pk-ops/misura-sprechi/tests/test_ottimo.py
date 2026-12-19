@@ -1,0 +1,189 @@
+"""Test della fase ottimo: regola della prova, finestre, righe metriche, repo git."""
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+from datetime import date, datetime, timezone
+
+import pytest
+
+DIR_MISURA = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, DIR_MISURA)
+
+import ottimo  # noqa: E402
+
+GIORNO = date(2026, 12, 18)
+
+
+@pytest.mark.parametrize("testo", [
+    "Fatto, commit 3fa9c21 pushato in locale",
+    "Modificato /mnt/nvme2/projects/Progetti/x/y.py riga 12",
+    "Vedi https://example.com/esito",
+    "pytest: 14 passed in 0.8s",
+    "Suite verde OK 12/12",
+    "verifica: exit 0",
+    "Test: PASS",
+])
+def test_ha_prova_positivi(testo):
+    assert ottimo.ha_prova(testo) is True
+
+
+@pytest.mark.parametrize("testo", [
+    "",
+    None,
+    "Fatto, funziona, grazie",
+    "Ho sistemato tutto, ora va",
+    "numero di run 1797666996 e id 1234567890",
+    "UUID 3f2a1b9c-4d5e-6f70-8a9b-0c1d2e3f4a5b senza altro",
+    "and/or da scegliere",
+    "il test è PASSAGGIO intermedio",
+    "vedi http://127.0.0.1:3100/api/issues",
+    "ha passed la review",
+    "chiamo /api/issues e poi /v1/metriche",
+])
+def test_ha_prova_negativi(testo):
+    assert ottimo.ha_prova(testo) is False
+
+
+def test_conta_con_prova_legge_il_campo_body():
+    righe = [{"identifier": "KRE-1", "body": "commit a1b2c3d"},
+             {"identifier": "KRE-2", "body": "fatto"},
+             {"identifier": "KRE-3", "body": None}]
+    assert ottimo.conta_con_prova(righe) == 1
+
+
+def test_finestra_giorno_ora_solare_roma():
+    da, a = ottimo.finestra_giorno(GIORNO)
+    assert da == datetime(2026, 12, 17, 23, 0, tzinfo=timezone.utc).timestamp()
+    assert a - da == 24 * 3600
+
+
+@pytest.mark.parametrize("giorno, ore", [
+    (date(2026, 7, 1), 24),
+    (date(2026, 3, 29), 23),   # passaggio all'ora legale
+    (date(2026, 10, 25), 25),  # ritorno all'ora solare
+])
+def test_finestra_giorno_segue_il_cambio_ora(giorno, ore):
+    da, a = ottimo.finestra_giorno(giorno)
+    assert a - da == ore * 3600
+
+
+def test_ts_metrica_mezzogiorno_roma():
+    ts = ottimo.ts_metrica(GIORNO).isoformat(timespec="seconds")
+    assert ts == "2026-12-18T12:00:00+01:00"
+
+
+def test_giorni_completi_dal_piu_recente():
+    assert ottimo.giorni_completi(3, date(2026, 12, 19)) == [
+        date(2026, 12, 18), date(2026, 12, 17), date(2026, 12, 16)]
+
+
+def test_righe_metriche_formato_medico():
+    misure = {"token": 1500, "errori": 2}
+    righe = ottimo.righe_metriche(GIORNO, "paperclip", misure, "host-x", "2026-12-19T09:12:03Z")
+    assert len(righe) == 2
+    token = next(r for r in righe if r["nome"] == "ottimo.token")
+    assert token["ts"] == "2026-12-18T12:00:00+01:00"
+    assert token["valore"] == 1500.0
+    assert token["unita"] == "token"
+    assert token["etichette"] == {"perimetro": "paperclip", "componente": "tutto",
+                                  "giorno": "2026-12-18", "inviato": "2026-12-19T09:12:03Z"}
+    assert token["servizio"] == "misura-sprechi" and token["host"] == "host-x"
+    assert token[ottimo.CHIAVE_ROTTA] == "metriche"
+
+
+def test_chiave_rotta_uguale_alla_libreria_medico():
+    if ottimo.PERCORSO_LIBRERIA not in sys.path:
+        sys.path.insert(0, ottimo.PERCORSO_LIBRERIA)
+    from pk_medico_log.trasporto import CHIAVE_ROTTA
+    assert ottimo.CHIAVE_ROTTA == CHIAVE_ROTTA
+
+
+def test_misure_paperclip_con_consulta_finta():
+    def consulta(sql):
+        if "cost_events" in sql:
+            return [{"valore": "900"}]
+        if "from issues i left join" in sql:
+            return [{"identifier": "KRE-1", "body": "commit a1b2c3d"},
+                    {"identifier": "KRE-2", "body": "ok"}]
+        return [{"valore": "3"}]
+    assert ottimo.misure_paperclip(consulta, GIORNO) == {
+        "token": 900, "risultati_verificati": 1, "errori": 3}
+
+
+def test_token_claude_code_esclude_altre_fonti(tmp_path):
+    ledger = tmp_path / "ledger.db"
+    da, a = ottimo.finestra_giorno(GIORNO)
+    db = sqlite3.connect(ledger)
+    db.execute("create table usage_events(event_uuid text primary key, ts integer, source text,"
+               " input_tokens integer, output_tokens integer, cache_read_tokens integer,"
+               " cache_creation_tokens integer)")
+    db.executemany("insert into usage_events values (?,?,?,?,?,?,?)", [
+        ("1", da + 10, "claude_code", 10, 20, 30, 40),
+        ("2", a + 10, "claude_code", 1000, 0, 0, 0),
+        ("3", da + 10, "litellm", 5000, 0, 0, 0),
+        ("4", da + 20, "claude_code", None, 5, None, None),
+    ])
+    db.commit()
+    db.close()
+    assert ottimo.token_claude_code(str(ledger), GIORNO) == 10 + 20 + 30 + 40 + 5
+
+
+def test_trova_repo_profondita_due(tmp_path):
+    for percorso in ("A/.git", "B/C/.git", "D/E/F/.git", ".nascosto/.git"):
+        (tmp_path / percorso).mkdir(parents=True)
+    trovati = sorted(os.path.relpath(p, tmp_path) for p in ottimo.trova_repo(str(tmp_path)))
+    assert trovati == ["A", os.path.join("B", "C")]
+
+
+def test_commit_del_giorno_su_repo_vero(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    env = {**os.environ, "GIT_AUTHOR_DATE": "2026-12-18T10:00:00+01:00",
+           "GIT_COMMITTER_DATE": "2026-12-18T10:00:00+01:00",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@t"}
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "x"],
+                   check=True, env=env)
+    assert len(ottimo.commit_del_giorno(str(repo), GIORNO)) == 1
+    assert ottimo.commit_del_giorno(str(repo), date(2026, 12, 17)) == set()
+
+
+def test_esegui_fase_prova_non_invia(capsys, monkeypatch):
+    def consulta(sql):
+        return [{"valore": "0"}]
+    monkeypatch.setattr(ottimo, "misure_giorno", lambda c, l, g: {})
+    adesso = datetime(2026, 12, 19, 13, 0, tzinfo=ottimo.FUSO)
+    totale = ottimo.esegui_fase(consulta, "/inesistente.db", 1, True, adesso)
+    assert totale == 1  # solo orfani di oggi: adesso è dopo le 12
+    assert "ottimo.orfani" in capsys.readouterr().out
+
+
+def test_ora_invio_iso_utc_con_z():
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", ottimo.ora_invio())
+
+
+def test_esegui_fase_stesso_inviato_su_tutte_le_righe(capsys, monkeypatch):
+    misure = {"paperclip": {"token": 1, "errori": 0}, "claude-code": {"token": 2}}
+    monkeypatch.setattr(ottimo, "misure_giorno", lambda c, l, g: misure)
+    adesso = datetime(2026, 12, 19, 9, 0, tzinfo=ottimo.FUSO)
+    ottimo.esegui_fase(lambda sql: [{"valore": "0"}], "/inesistente.db", 2, True, adesso)
+    righe = [json.loads(riga) for riga in capsys.readouterr().out.splitlines()]
+    assert len(righe) == 6  # 2 giorni × (2 + 1) misure
+    inviati = {riga["etichette"]["inviato"] for riga in righe}
+    assert len(inviati) == 1
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", inviati.pop())
+
+
+def test_trasporto_medico_non_lascia_il_token_nell_ambiente(monkeypatch, tmp_path):
+    monkeypatch.delenv("PK_MEDICO_TOKEN", raising=False)
+    monkeypatch.setenv("MEDICO_TOKEN_LEOBOX_PONTE", "segreto-di-prova")
+    monkeypatch.setenv("PK_MEDICO_SPOOL", str(tmp_path))
+    monkeypatch.setenv("PK_MEDICO_SOCK", str(tmp_path / "assente.sock"))
+    trasp = ottimo.trasporto_medico()
+    assert trasp.token == "segreto-di-prova"
+    assert "MEDICO_TOKEN_LEOBOX_PONTE" not in os.environ
+    assert "PK_MEDICO_TOKEN" not in os.environ

@@ -15,6 +15,7 @@ import re
 import sqlite3
 import statistics
 import subprocess
+import sys
 import time
 from collections import defaultdict
 from datetime import datetime
@@ -42,6 +43,16 @@ FILE_BASE = os.path.join(DIR_STATO, "base.json")
 FILE_ULTIMA = os.path.join(DIR_STATO, "ultima.json")
 FILE_STORICO = os.path.join(DIR_STATO, "storico.jsonl")
 FILE_ATTESE = os.path.expanduser("~/.local/share/pk-attese-clienti/stato.json")
+
+# Con python3 -I la cartella dello script non entra nel path: la aggiungo prima di importare ottimo.
+if DIR_MISURA not in sys.path:
+    sys.path.insert(0, DIR_MISURA)
+try:  # un guasto di ottimo.py non deve fermare la misura principale
+    import ottimo  # noqa: E402  fase ottimo (numero guida giornaliero), sta accanto a questo file
+    ERRORE_OTTIMO = None
+except Exception as errore_import:  # noqa: BLE001
+    ottimo, ERRORE_OTTIMO = None, errore_import
+GIORNI_MAX_OTTIMO = ottimo.GIORNI_MAX if ottimo else 1
 
 BASE_INIZIO = (2026, 12, 11, 11, 0)
 BASE_FINE = (2026, 12, 14, 11, 0)
@@ -501,11 +512,39 @@ def parse_args(argv):
                         help="calcola e scrive tutto, ma stampa il Telegram invece di inviarlo")
     parser.add_argument("--ricalcola-base", action="store_true",
                         help="ricalcola la finestra base anche se base.json esiste")
-    return parser.parse_args(argv)
+    parser.add_argument("--ottimo-giorni", type=int, default=1, metavar="N",
+                        help=f"fase ottimo: quanti giorni completi (1-{GIORNI_MAX_OTTIMO}, default 1 = ieri)")
+    parser.add_argument("--ottimo-prova", action="store_true",
+                        help="fase ottimo: stampa le righe JSON senza inviare; implica --solo-ottimo")
+    parser.add_argument("--solo-ottimo", action="store_true",
+                        help="esegue solo la fase ottimo (niente report, niente Telegram)")
+    args = parser.parse_args(argv)
+    if not 1 <= args.ottimo_giorni <= GIORNI_MAX_OTTIMO:
+        parser.error(f"--ottimo-giorni deve essere tra 1 e {GIORNI_MAX_OTTIMO}")
+    return args
+
+
+def fase_ottimo(args):
+    """Fase ottimo: un errore qui non ferma il resto, ma torna False (exit 1 a fine giro)."""
+    if ottimo is None:
+        print(f"ottimo: fase saltata, import fallito: {ERRORE_OTTIMO}", file=sys.stderr)
+        return False
+    try:  # con --prova (Telegram stampato) anche le righe del Medico si stampano e non partono
+        ottimo.esegui_fase(q, LEDGER, args.ottimo_giorni, args.ottimo_prova or args.prova,
+                           datetime.now(ottimo.FUSO))
+        return True
+    except Exception as errore:  # la fase non fa fallire la misura
+        print(f"ottimo: fase saltata: {errore}", file=sys.stderr)
+        return False
 
 
 def main(argv=None):
     args = parse_args(argv)
+    if args.ottimo_prova:
+        args.solo_ottimo = True  # la prova non invia nulla: niente Telegram, niente file di stato
+    esito = 0 if fase_ottimo(args) else 1
+    if args.solo_ottimo:
+        return esito
     os.makedirs(DIR_STATO, exist_ok=True)
     base = carica_base(args.ricalcola_base)
     adesso = int(time.time())
@@ -528,7 +567,7 @@ def main(argv=None):
         f.write(riga_storico + "\n")
     scrivi_atomico(REPORT_HTML, costruisci_html(ultima))
     avvisa(testo_telegram(ultima), args.prova)
-    return 0
+    return esito
 
 
 if __name__ == "__main__":
