@@ -19,6 +19,12 @@ import ottimo  # noqa: E402
 GIORNO = date(2026, 12, 18)
 
 
+@pytest.fixture(autouse=True)
+def gruppi_assenti(tmp_path, monkeypatch):
+    """Nessun test legge il gruppi.json reale: senza file la fase non emette righe gruppo."""
+    monkeypatch.setattr(ottimo, "GRUPPI_ESPERIMENTO", str(tmp_path / "nessun-gruppi.json"))
+
+
 @pytest.mark.parametrize("testo", [
     "Fatto, commit 3fa9c21 pushato in locale",
     "Modificato /mnt/nvme2/projects/Progetti/x/y.py riga 12",
@@ -300,3 +306,115 @@ def test_trasporto_medico_non_lascia_il_token_nell_ambiente(monkeypatch, tmp_pat
     assert trasp.token == "segreto-di-prova"
     assert "MEDICO_TOKEN_LEOBOX_PONTE" not in os.environ
     assert "PK_MEDICO_TOKEN" not in os.environ
+
+
+UUID_A = "11111111-2222-3333-4444-555555555555"
+UUID_B = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+
+def _scrivi_gruppi(percorso, prova=(UUID_A,), controllo=(UUID_B,)):
+    dati = {"esperimento": "istruzioni-corte", "radice_agenti": "x",
+            "prova": [{"id": id_, "nome": f"p{n}"} for n, id_ in enumerate(prova)],
+            "controllo": [{"id": id_, "nome": f"c{n}"} for n, id_ in enumerate(controllo)]}
+    percorso.write_text(json.dumps(dati), encoding="utf-8")
+    return str(percorso)
+
+
+def _consulta_finta(sql):
+    # Il ticket generale (SQL_DONE) ha il lateral: restituisce nessun ticket.
+    return [] if "lateral" in sql else [{"valore": 2}]
+
+
+def test_leggi_gruppi_assente_none(tmp_path):
+    assert ottimo.leggi_gruppi(str(tmp_path / "manca.json")) is None
+
+
+def test_leggi_gruppi_id_non_uuid_valueerror(tmp_path):
+    percorso = _scrivi_gruppi(tmp_path / "g.json", prova=("abc' or 1=1 --",))
+    with pytest.raises(ValueError):
+        ottimo.leggi_gruppi(percorso)
+
+
+def test_leggi_gruppi_voce_senza_id_valueerror(tmp_path):
+    percorso = tmp_path / "g.json"
+    percorso.write_text(json.dumps({"prova": [{"nome": "x"}], "controllo": []}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        ottimo.leggi_gruppi(str(percorso))
+
+
+def test_leggi_gruppi_ok(tmp_path):
+    percorso = _scrivi_gruppi(tmp_path / "g.json", prova=(UUID_A,), controllo=(UUID_B,))
+    assert ottimo.leggi_gruppi(percorso) == {"gruppo-prova": [UUID_A],
+                                             "gruppo-controllo": [UUID_B]}
+
+
+def test_misure_gruppi_ids_nella_sql_e_valori():
+    sql_viste = []
+
+    def consulta(sql):
+        sql_viste.append(sql)
+        return _consulta_finta(sql)
+
+    gruppi = {"gruppo-prova": [UUID_A], "gruppo-controllo": [UUID_B]}
+    risultato = ottimo.misure_gruppi(consulta, GIORNO, gruppi)
+    assert set(risultato) == {"gruppo-prova", "gruppo-controllo"}
+    assert risultato["gruppo-prova"]["token"] == 2
+    assert risultato["gruppo-prova"]["run"] == 2
+    assert risultato["gruppo-prova"]["errori"] == 2
+    assert risultato["gruppo-prova"]["blocchi"] == 2
+    assert "risultati_verificati" in risultato["gruppo-controllo"]
+    assert any(f"'{UUID_A}'" in sql and "cost_events" in sql for sql in sql_viste)
+    assert any(f"'{UUID_B}'" in sql and "heartbeat_runs" in sql for sql in sql_viste)
+    assert any(f"i.assignee_agent_id in ('{UUID_A}')" in sql for sql in sql_viste)
+
+
+def test_sql_done_generale_senza_filtro_invariata():
+    sql = " ".join(ottimo.SQL_DONE.format(da=1, a=2, filtro="").split())
+    assert sql.endswith("and coalesce(i.completed_at, i.updated_at) < to_timestamp(2)")
+    assert "assignee_agent_id in" not in sql
+
+
+def test_esegui_fase_gruppi_righe_per_componente(tmp_path, monkeypatch, capsys):
+    percorso = _scrivi_gruppi(tmp_path / "g.json")
+    monkeypatch.setattr(ottimo, "GRUPPI_ESPERIMENTO", percorso)
+    monkeypatch.setattr(ottimo, "misure_giorno", lambda c, l, g, completo=False: {})
+    adesso = datetime(2026, 12, 19, 8, tzinfo=timezone.utc)
+    ottimo.esegui_fase(_consulta_finta, "/x/ledger", 1, True, adesso)
+    righe = [json.loads(riga) for riga in capsys.readouterr().out.splitlines() if riga.strip()]
+    componenti = {riga["etichette"]["componente"] for riga in righe}
+    assert componenti == {"gruppo-prova", "gruppo-controllo"}
+    nomi_prova = {riga["nome"] for riga in righe
+                  if riga["etichette"]["componente"] == "gruppo-prova"}
+    assert nomi_prova >= {"ottimo.token", "ottimo.run", "ottimo.errori", "ottimo.blocchi"}
+    for riga in righe:
+        atteso = "token" if riga["nome"].endswith("token") else "conteggio"
+        assert riga["unita"] == atteso
+
+
+def test_esegui_fase_guasto_gruppi_non_ferma_perimetri(tmp_path, monkeypatch, capsys):
+    percorso = _scrivi_gruppi(tmp_path / "g.json")
+    monkeypatch.setattr(ottimo, "GRUPPI_ESPERIMENTO", percorso)
+    monkeypatch.setattr(ottimo, "misure_giorno",
+                        lambda c, l, g, completo=False: {"paperclip": {"token": 7}})
+
+    def guasta(*args, **kwargs):
+        raise RuntimeError("db giu")
+
+    monkeypatch.setattr(ottimo, "misure_gruppi", guasta)
+    adesso = datetime(2026, 12, 19, 8, tzinfo=timezone.utc)
+    ottimo.esegui_fase(_consulta_finta, "/x/ledger", 1, True, adesso)
+    righe = [json.loads(riga) for riga in capsys.readouterr().out.splitlines() if riga.strip()]
+    assert any(riga["nome"] == "ottimo.token" and riga["valore"] == 7.0
+               and riga["etichette"]["componente"] == "tutto" for riga in righe)
+
+
+def test_esegui_fase_gruppi_file_invalido_avvisa_e_prosegue(tmp_path, monkeypatch, capsys):
+    percorso = _scrivi_gruppi(tmp_path / "g.json", prova=("non-uuid",))
+    monkeypatch.setattr(ottimo, "GRUPPI_ESPERIMENTO", percorso)
+    monkeypatch.setattr(ottimo, "misure_giorno",
+                        lambda c, l, g, completo=False: {"paperclip": {"token": 7}})
+    adesso = datetime(2026, 12, 19, 8, tzinfo=timezone.utc)
+    ottimo.esegui_fase(_consulta_finta, "/x/ledger", 1, True, adesso)
+    out, err = capsys.readouterr()
+    assert "non UUID" in err
+    assert '"componente": "tutto"' in out

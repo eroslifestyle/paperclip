@@ -32,6 +32,8 @@ COMPONENTE = "tutto"
 NOME_CLIENT_SPOOL = "py-misura-sprechi"
 CHIAVE_ROTTA = "_v1"  # uguale a pk_medico_log.trasporto.CHIAVE_ROTTA (controllato nei test)
 ROTTA_METRICHE = "metriche"
+GRUPPI_ESPERIMENTO = "/mnt/nvme2/projects/Progetti/PaperClip/sviluppo/pk-ops/esperimenti/istruzioni-corte/gruppi.json"
+NOMI_GRUPPI = {"prova": "gruppo-prova", "controllo": "gruppo-controllo"}
 
 # Regola della prova: un commento finale è «con prova» se contiene almeno un segnale.
 RE_HASH = re.compile(
@@ -42,6 +44,8 @@ RE_PERCORSO = re.compile(
 # URL esterni: un indirizzo di loopback (API locale) è un riferimento, non un esito.
 RE_URL = re.compile(r"https?://(?!(?:127\.\d+\.\d+\.\d+|localhost)[:/])[^\s)>\]\"'`]+")
 RE_ESITO = re.compile(r"\b\d+ passed\b|\bPASS\b|\bOK \d+/\d+\b|\bexit 0\b")
+# Gli id dei gruppi finiscono in SQL: solo UUID, nessuna eccezione.
+RE_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 SQL_TOKEN = ("select coalesce(sum(coalesce(input_tokens,0) + coalesce(cached_input_tokens,0) "
              "+ coalesce(output_tokens,0)),0) valore from cost_events "
@@ -59,7 +63,7 @@ SQL_DONE = ("select i.identifier, i.title titolo, lc.body, "
             "order by c.created_at desc limit 1) lc on true "
             "where i.status = 'done' "
             "and coalesce(i.completed_at, i.updated_at) >= to_timestamp({da}) "
-            "and coalesce(i.completed_at, i.updated_at) < to_timestamp({a})")
+            "and coalesce(i.completed_at, i.updated_at) < to_timestamp({a}){filtro}")
 SQL_ORFANI = ("select count(*) valore from issues i where i.status = 'in_progress' "
               "and i.assignee_agent_id is not null and not exists ("
               "select 1 from heartbeat_runs r where r.agent_id = i.assignee_agent_id "
@@ -67,6 +71,19 @@ SQL_ORFANI = ("select count(*) valore from issues i where i.status = 'in_progres
 SQL_LEDGER = ("select coalesce(sum(coalesce(input_tokens,0) + coalesce(output_tokens,0) "
               "+ coalesce(cache_read_tokens,0) + coalesce(cache_creation_tokens,0)),0) "
               "from usage_events where source = 'claude_code' and ts >= ? and ts < ?")
+# Query per gruppo di agenti: {ids} è la lista SQL già validata da leggi_gruppi.
+SQL_TOKEN_GRUPPO = ("select coalesce(sum(coalesce(input_tokens,0) + coalesce(cached_input_tokens,0) "
+                    "+ coalesce(output_tokens,0)),0) valore from cost_events "
+                    "where agent_id in ({ids}) "
+                    "and occurred_at >= to_timestamp({da}) and occurred_at < to_timestamp({a})")
+SQL_RUN_GRUPPO = ("select count(*) valore from heartbeat_runs where agent_id in ({ids}) "
+                  "and started_at >= to_timestamp({da}) and started_at < to_timestamp({a})")
+SQL_ERRORI_GRUPPO = ("select count(*) valore from heartbeat_runs "
+                     "where status in ('failed','timed_out') and agent_id in ({ids}) "
+                     "and started_at >= to_timestamp({da}) and started_at < to_timestamp({a})")
+SQL_BLOCCHI_GRUPPO = ("select count(*) valore from issues "
+                      "where created_by_agent_id in ({ids}) and title ilike 'BLOCCO%' "
+                      "and created_at >= to_timestamp({da}) and created_at < to_timestamp({a})")
 
 
 def ha_prova(testo: str) -> bool:
@@ -133,7 +150,7 @@ def misure_paperclip(consulta, giorno: date, completo: bool = False) -> dict[str
     try:
         # Import dentro la funzione: prova_fine_run importa da ottimo (import circolare).
         from prova_fine_run import chiama_haiku_cli, valuta_giorno
-        righe = righe_prova(consulta(SQL_DONE.format(da=da, a=a)))
+        righe = righe_prova(consulta(SQL_DONE.format(da=da, a=a, filtro="")))
         metriche, casi = valuta_giorno(
             righe, token,
             chiama_haiku=chiama_haiku_cli if completo else None,
@@ -145,6 +162,72 @@ def misure_paperclip(consulta, giorno: date, completo: bool = False) -> dict[str
         _avvisa(f"prova_fine_run {giorno}: {errore}")
         return {"token": token, "errori": errori}
     return {"token": token, "errori": errori, **metriche}
+
+
+def leggi_gruppi(percorso: str = GRUPPI_ESPERIMENTO) -> dict[str, list[str]] | None:
+    """Id degli agenti per gruppo dell'esperimento; None se il file manca.
+
+    Ogni id deve essere un UUID: finisce in SQL, la regex è la protezione dall'iniezione.
+    """
+    if not os.path.exists(percorso):
+        return None
+    with open(percorso, encoding="utf-8") as file_gruppi:
+        dati = json.load(file_gruppi)
+    gruppi: dict[str, list[str]] = {}
+    for chiave, nome in NOMI_GRUPPI.items():
+        ids = []
+        for voce in dati.get(chiave, []):
+            id_agente = voce.get("id") if isinstance(voce, dict) else None
+            if not isinstance(id_agente, str) or not RE_UUID.fullmatch(id_agente):
+                raise ValueError(f"id non UUID nel gruppo {nome}: {id_agente!r}")
+            ids.append(id_agente)
+        gruppi[nome] = ids
+    return gruppi
+
+
+def misure_gruppi(consulta, giorno: date,
+                  gruppi: dict[str, list[str]]) -> dict[str, dict[str, float]]:
+    """Token, run, errori, blocchi e classi di prova per gruppo nel giorno. Mai Haiku né HHEM."""
+    # Import dentro la funzione: prova_fine_run importa da ottimo (import circolare).
+    from prova_fine_run import valuta_giorno
+    da, a = finestra_giorno(giorno)
+    risultato: dict[str, dict[str, float]] = {}
+    for nome, ids in gruppi.items():
+        if not ids:  # `in ()` non è SQL valido: un gruppo vuoto non ha misure
+            continue
+        lista = ",".join("'%s'" % id_agente for id_agente in ids)
+        token = _intero(consulta(SQL_TOKEN_GRUPPO.format(da=da, a=a, ids=lista)))
+        run = _intero(consulta(SQL_RUN_GRUPPO.format(da=da, a=a, ids=lista)))
+        errori = _intero(consulta(SQL_ERRORI_GRUPPO.format(da=da, a=a, ids=lista)))
+        blocchi = _intero(consulta(SQL_BLOCCHI_GRUPPO.format(da=da, a=a, ids=lista)))
+        righe = righe_prova(consulta(SQL_DONE.format(
+            da=da, a=a, filtro=f" and i.assignee_agent_id in ({lista})")))
+        metriche, _casi = valuta_giorno(righe, token, chiama_haiku=None, campione_hhem=0)
+        risultato[nome] = {"token": token, "run": run, "errori": errori, "blocchi": blocchi,
+                           **metriche}
+    return risultato
+
+
+def _righe_gruppi(consulta, quanti: int, oggi: date, host: str, inviato: str) -> list[dict]:
+    """Righe per gruppo dei giorni completi. Ogni guasto viene avvisato e non ferma la fase."""
+    try:
+        gruppi = leggi_gruppi(GRUPPI_ESPERIMENTO)
+    except Exception as errore:  # file corrotto o id non UUID
+        _avvisa(f"gruppi esperimento: {errore}")
+        return []
+    if gruppi is None:
+        return []
+    righe: list[dict] = []
+    for giorno in giorni_completi(quanti, oggi):
+        try:
+            per_gruppo = misure_gruppi(consulta, giorno, gruppi)
+        except Exception as errore:
+            _avvisa(f"gruppi {giorno}: {errore}")
+            continue
+        for nome, misure in per_gruppo.items():
+            righe.extend(righe_metriche(giorno, "paperclip", misure, host, inviato,
+                                        componente=nome))
+    return righe
 
 
 def scrivi_casi(giorno: date, metriche: dict, casi: list[dict],
@@ -243,10 +326,10 @@ def ora_invio() -> str:
 
 
 def righe_metriche(giorno: date, perimetro: str, misure: dict[str, float], host: str,
-                   inviato: str) -> list[dict]:
+                   inviato: str, componente: str = COMPONENTE) -> list[dict]:
     """Righe nel formato di POST /v1/metriche, con ts esplicito a mezzogiorno locale."""
     ts = ts_metrica(giorno).isoformat(timespec="seconds")
-    etichette = {"perimetro": perimetro, "componente": COMPONENTE, "giorno": giorno.isoformat(),
+    etichette = {"perimetro": perimetro, "componente": componente, "giorno": giorno.isoformat(),
                  "inviato": inviato}
     return [{CHIAVE_ROTTA: ROTTA_METRICHE, "ts": ts, "host": host, "servizio": SERVIZIO,
              "nome": f"ottimo.{nome}", "valore": float(valore),
@@ -317,6 +400,7 @@ def esegui_fase(consulta, percorso_ledger: str, quanti: int, prova: bool, adesso
         for perimetro, misure in misure_giorno(consulta, percorso_ledger, giorno,
                                                completo=completo).items():
             righe.extend(righe_metriche(giorno, perimetro, misure, host, inviato))
+    righe.extend(_righe_gruppi(consulta, quanti, oggi, host, inviato))
     if adesso >= ts_metrica(oggi):
         try:
             orfani = misura_orfani(consulta)
