@@ -1,8 +1,10 @@
 """Test della fase ottimo: regola della prova, finestre, righe metriche, repo git."""
+import functools
 import json
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 from datetime import date, datetime, timezone
@@ -47,11 +49,36 @@ def test_ha_prova_negativi(testo):
     assert ottimo.ha_prova(testo) is False
 
 
-def test_conta_con_prova_legge_il_campo_body():
-    righe = [{"identifier": "KRE-1", "body": "commit a1b2c3d"},
-             {"identifier": "KRE-2", "body": "fatto"},
-             {"identifier": "KRE-3", "body": None}]
-    assert ottimo.conta_con_prova(righe) == 1
+def test_righe_prova_body_vuoto_diventa_none():
+    riga = {"identifier": "KRE-1", "titolo": "t", "body": "", "ha_agente": "f", "log_refs": ""}
+    assert ottimo.righe_prova([riga])[0]["body"] is None
+
+
+@pytest.mark.parametrize("valore, atteso", [("t", True), ("f", False), (True, True), ("", False)])
+def test_righe_prova_ha_agente_come_booleano(valore, atteso):
+    riga = {"identifier": "KRE-1", "body": "x", "ha_agente": valore, "log_refs": ""}
+    assert ottimo.righe_prova([riga])[0]["ha_agente"] is atteso
+
+
+def test_righe_prova_percorsi_sotto_radice(tmp_path):
+    radice = tmp_path / "run-logs"
+    radice.mkdir()
+    riga = {"identifier": "KRE-1", "body": "x", "ha_agente": "t", "log_refs": "a/b.ndjson|"}
+    prova = ottimo.righe_prova([riga], radice=str(radice))[0]
+    assert prova["log_paths"] == [os.path.realpath(radice / "a" / "b.ndjson")]
+
+
+def test_righe_prova_scarta_path_traversal(tmp_path):
+    radice = tmp_path / "run-logs"
+    radice.mkdir()
+    riga = {"identifier": "KRE-1", "body": "x", "ha_agente": "t",
+            "log_refs": "../../etc/passwd"}
+    assert ottimo.righe_prova([riga], radice=str(radice))[0]["log_paths"] == []
+
+
+def test_righe_prova_log_refs_vuoto_nessun_percorso(tmp_path):
+    riga = {"identifier": "KRE-1", "body": "x", "ha_agente": "t", "log_refs": ""}
+    assert ottimo.righe_prova([riga], radice=str(tmp_path))[0]["log_paths"] == []
 
 
 def test_finestra_giorno_ora_solare_roma():
@@ -101,16 +128,85 @@ def test_chiave_rotta_uguale_alla_libreria_medico():
     assert ottimo.CHIAVE_ROTTA == CHIAVE_ROTTA
 
 
-def test_misure_paperclip_con_consulta_finta():
+def _consulta_paperclip(token="1000", errori="2", righe_done=()):
     def consulta(sql):
         if "cost_events" in sql:
-            return [{"valore": "900"}]
+            return [{"valore": token}]
+        if "status in ('failed'" in sql:
+            return [{"valore": errori}]
         if "from issues i left join" in sql:
-            return [{"identifier": "KRE-1", "body": "commit a1b2c3d"},
-                    {"identifier": "KRE-2", "body": "ok"}]
-        return [{"valore": "3"}]
-    assert ottimo.misure_paperclip(consulta, GIORNO) == {
-        "token": 900, "risultati_verificati": 1, "errori": 3}
+            return list(righe_done)
+        raise AssertionError(f"SQL inatteso: {sql[:60]}")
+    return consulta
+
+
+def test_misure_paperclip_senza_haiku_classi_locali():
+    righe = [
+        {"identifier": "KRE-1", "titolo": "a", "body": "verifica: exit 0", "ha_agente": "t",
+         "log_refs": ""},
+        {"identifier": "KRE-2", "titolo": "b", "body": "", "ha_agente": "f", "log_refs": ""},
+        {"identifier": "KRE-3", "titolo": "c", "body": "", "ha_agente": "t", "log_refs": ""},
+    ]
+    metriche = ottimo.misure_paperclip(_consulta_paperclip("1000", "2", righe), GIORNO)
+    assert metriche["risultati_verificati"] == 1.0
+    assert metriche["registrazioni"] == 1.0
+    assert metriche["muti"] == 1.0
+    assert metriche["token"] == 1000
+    assert metriche["errori"] == 2
+    assert "allucinazioni" not in metriche
+
+
+def test_misure_paperclip_completo_salva_casi_con_permessi_0600(tmp_path, monkeypatch):
+    import prova_fine_run as pfr
+    chiamate = []
+
+    def haiku_finto(prompt):
+        chiamate.append(prompt)
+        return '[{"id": "KRE-7", "verdetto": "ok", "motivo": "m"}]', 50
+
+    monkeypatch.setattr(pfr, "chiama_haiku_cli", haiku_finto)
+    monkeypatch.setattr(ottimo, "scrivi_casi",
+                        functools.partial(ottimo.scrivi_casi, cartella=str(tmp_path)))
+    righe = [{"identifier": "KRE-7", "titolo": "t", "body": "Correzione: nessun esito",
+              "ha_agente": "t", "log_refs": ""}]
+    metriche = ottimo.misure_paperclip(_consulta_paperclip("10000000", "0", righe), GIORNO,
+                                       completo=True)
+    assert len(chiamate) == 1
+    assert metriche["allucinazioni"] == 0.0
+    assert metriche["costo_sistema_token"] == 50.0
+    file_casi = tmp_path / "ottimo-casi-2026-12-18.json"
+    assert stat.S_IMODE(os.stat(file_casi).st_mode) == 0o600
+    assert json.loads(file_casi.read_text(encoding="utf-8"))["giorno"] == "2026-12-18"
+
+
+def test_scrivi_casi_scrittura_atomica_senza_temporanei(tmp_path):
+    percorso = ottimo.scrivi_casi(GIORNO, {"decisioni": 1.0}, [], cartella=str(tmp_path))
+    assert os.path.basename(percorso) == "ottimo-casi-2026-12-18.json"
+    assert sorted(os.listdir(tmp_path)) == ["ottimo-casi-2026-12-18.json"]
+
+
+def test_scrivi_casi_replace_fallito_rilancia_e_cancella_temporaneo(tmp_path, monkeypatch):
+    def replace_rotto(origine, destinazione):
+        raise OSError("replace finto")
+
+    monkeypatch.setattr(ottimo.os, "replace", replace_rotto)
+    with pytest.raises(OSError, match="replace finto"):
+        ottimo.scrivi_casi(GIORNO, {"decisioni": 1.0}, [], cartella=str(tmp_path))
+    assert os.listdir(tmp_path) == []
+
+
+def test_misure_paperclip_guasto_prova_conserva_token_ed_errori(monkeypatch, capsys):
+    import prova_fine_run as pfr
+
+    def valuta_rotta(*args, **kwargs):
+        raise RuntimeError("guasto finto")
+
+    monkeypatch.setattr(pfr, "valuta_giorno", valuta_rotta)
+    righe = [{"identifier": "KRE-9", "titolo": "t", "body": "Correzione", "ha_agente": "t",
+              "log_refs": ""}]
+    metriche = ottimo.misure_paperclip(_consulta_paperclip("1000", "2", righe), GIORNO)
+    assert metriche == {"token": 1000, "errori": 2}
+    assert "prova_fine_run 2026-12-18: guasto finto" in capsys.readouterr().err
 
 
 def test_token_claude_code_esclude_altre_fonti(tmp_path):
@@ -155,11 +251,28 @@ def test_commit_del_giorno_su_repo_vero(tmp_path):
 def test_esegui_fase_prova_non_invia(capsys, monkeypatch):
     def consulta(sql):
         return [{"valore": "0"}]
-    monkeypatch.setattr(ottimo, "misure_giorno", lambda c, l, g: {})
+    monkeypatch.setattr(ottimo, "misure_giorno", lambda c, l, g, completo=False: {})
     adesso = datetime(2026, 12, 19, 13, 0, tzinfo=ottimo.FUSO)
     totale = ottimo.esegui_fase(consulta, "/inesistente.db", 1, True, adesso)
     assert totale == 1  # solo orfani di oggi: adesso è dopo le 12
     assert "ottimo.orfani" in capsys.readouterr().out
+
+
+def test_esegui_fase_prova_non_chiama_haiku(capsys, monkeypatch, tmp_path):
+    import prova_fine_run as pfr
+    chiamate = []
+    monkeypatch.setattr(pfr, "chiama_haiku_cli", lambda prompt: chiamate.append(prompt))
+    monkeypatch.setattr(ottimo, "scrivi_casi",
+                        functools.partial(ottimo.scrivi_casi, cartella=str(tmp_path)))
+    monkeypatch.setattr(ottimo, "misure_claude_code", lambda percorso, giorno: {"token": 0})
+    righe = [{"identifier": "KRE-9", "titolo": "t", "body": "Correzione: nessun esito",
+              "ha_agente": "t", "log_refs": ""}]
+    consulta = _consulta_paperclip("1000", "0", righe)
+    adesso = datetime(2026, 12, 19, 9, 0, tzinfo=ottimo.FUSO)
+    ottimo.esegui_fase(consulta, "/inesistente.db", 1, True, adesso)
+    assert chiamate == []
+    assert list(tmp_path.iterdir()) == []  # in prova nessun file dei casi
+    assert "ottimo.senza_prova" in capsys.readouterr().out
 
 
 def test_ora_invio_iso_utc_con_z():
@@ -168,7 +281,7 @@ def test_ora_invio_iso_utc_con_z():
 
 def test_esegui_fase_stesso_inviato_su_tutte_le_righe(capsys, monkeypatch):
     misure = {"paperclip": {"token": 1, "errori": 0}, "claude-code": {"token": 2}}
-    monkeypatch.setattr(ottimo, "misure_giorno", lambda c, l, g: misure)
+    monkeypatch.setattr(ottimo, "misure_giorno", lambda c, l, g, completo=False: misure)
     adesso = datetime(2026, 12, 19, 9, 0, tzinfo=ottimo.FUSO)
     ottimo.esegui_fase(lambda sql: [{"valore": "0"}], "/inesistente.db", 2, True, adesso)
     righe = [json.loads(riga) for riga in capsys.readouterr().out.splitlines()]

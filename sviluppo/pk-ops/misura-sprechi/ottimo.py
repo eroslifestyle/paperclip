@@ -23,6 +23,8 @@ ORE_ORFANO = 6
 TIMEOUT_REPO_S = 15
 PROFONDITA_REPO = 2
 RADICE_PROGETTI = "/mnt/nvme2/projects/Progetti"
+RADICE_RUN_LOG = os.path.expanduser("~/.paperclip/instances/default/data/run-logs")
+CARTELLA_CASI = os.path.expanduser("~/.local/share/pk-misura-sprechi")
 PERCORSO_LIBRERIA = ("/mnt/nvme2/projects/Progetti/PragmaKreative/sviluppo/medico/medico/"
                      "produttori/python")
 SERVIZIO = "misura-sprechi"
@@ -47,9 +49,14 @@ SQL_TOKEN = ("select coalesce(sum(coalesce(input_tokens,0) + coalesce(cached_inp
 SQL_ERRORI = ("select count(*) valore from heartbeat_runs "
               "where status in ('failed','timed_out') "
               "and started_at >= to_timestamp({da}) and started_at < to_timestamp({a})")
-SQL_DONE = ("select i.identifier, lc.body from issues i left join lateral ("
-            "select c.body from issue_comments c where c.issue_id = i.id "
-            "and c.author_agent_id is not null order by c.created_at desc limit 1) lc on true "
+SQL_DONE = ("select i.identifier, i.title titolo, lc.body, "
+            "(i.assignee_agent_id is not null or exists("
+            "select 1 from heartbeat_runs r where r.issue_id = i.id)) ha_agente, "
+            "(select string_agg(r.log_ref, '|' order by r.started_at) from heartbeat_runs r "
+            "where r.issue_id = i.id and r.log_store = 'local_file' and r.log_ref <> '') log_refs "
+            "from issues i left join lateral (select c.body from issue_comments c "
+            "where c.issue_id = i.id and c.author_agent_id is not null "
+            "order by c.created_at desc limit 1) lc on true "
             "where i.status = 'done' "
             "and coalesce(i.completed_at, i.updated_at) >= to_timestamp({da}) "
             "and coalesce(i.completed_at, i.updated_at) < to_timestamp({a})")
@@ -67,9 +74,31 @@ def ha_prova(testo: str) -> bool:
     return bool(testo) and any(r.search(testo) for r in (RE_HASH, RE_PERCORSO, RE_URL, RE_ESITO))
 
 
-def conta_con_prova(righe: list[dict]) -> int:
-    """Conta le issue il cui ultimo commento d'agente (campo `body`) porta una prova."""
-    return sum(1 for riga in righe if ha_prova(riga.get("body") or ""))
+def righe_prova(righe: list[dict], radice: str = RADICE_RUN_LOG) -> list[dict]:
+    """Righe di psql (tutto stringhe, NULL = "") nel formato di prova_fine_run.
+
+    I ticket creati già chiusi dal pannello (nessun agente, nessun commento) diventano
+    «registrazione» in classifica, fuori dai risultati.
+    I percorsi dei registri restano solo se stanno sotto `radice` (anti path traversal).
+    """
+    radice_reale = os.path.realpath(radice)
+    preparate = []
+    for riga in righe:
+        percorsi = []
+        for ref in (riga.get("log_refs") or "").split("|"):
+            if not ref:
+                continue
+            percorso = os.path.realpath(os.path.join(radice_reale, ref))
+            if os.path.commonpath([radice_reale, percorso]) == radice_reale:
+                percorsi.append(percorso)
+        preparate.append({
+            "identifier": riga.get("identifier", ""),
+            "titolo": riga.get("titolo") or "",
+            "body": riga.get("body") or None,
+            "ha_agente": riga.get("ha_agente") in ("t", True),
+            "log_paths": percorsi,
+        })
+    return preparate
 
 
 def finestra_giorno(giorno: date) -> tuple[int, int]:
@@ -93,14 +122,51 @@ def _intero(righe: list[dict]) -> int:
     return int(float(next(iter(righe[0].values())) or 0)) if righe else 0
 
 
-def misure_paperclip(consulta, giorno: date) -> dict[str, float]:
-    """Token, risultati verificati ed errori di Paperclip nel giorno."""
+def misure_paperclip(consulta, giorno: date, completo: bool = False) -> dict[str, float]:
+    """Token, errori e classi della prova di fine run (prova_fine_run) nel giorno.
+
+    Haiku e HHEM partono solo con `completo`; senza, la classifica resta locale.
+    """
     da, a = finestra_giorno(giorno)
-    return {
-        "token": _intero(consulta(SQL_TOKEN.format(da=da, a=a))),
-        "risultati_verificati": conta_con_prova(consulta(SQL_DONE.format(da=da, a=a))),
-        "errori": _intero(consulta(SQL_ERRORI.format(da=da, a=a))),
-    }
+    token = _intero(consulta(SQL_TOKEN.format(da=da, a=a)))
+    errori = _intero(consulta(SQL_ERRORI.format(da=da, a=a)))
+    try:
+        # Import dentro la funzione: prova_fine_run importa da ottimo (import circolare).
+        from prova_fine_run import chiama_haiku_cli, valuta_giorno
+        righe = righe_prova(consulta(SQL_DONE.format(da=da, a=a)))
+        metriche, casi = valuta_giorno(
+            righe, token,
+            chiama_haiku=chiama_haiku_cli if completo else None,
+            campione_hhem=10 if completo else 0)
+        if completo:  # un file al giorno, anche vuoto: serve alla revisione a mano del 26/12
+            scrivi_casi(giorno, metriche, casi)
+    except Exception as errore:
+        # Un guasto della prova non deve far perdere token ed errori del giorno.
+        _avvisa(f"prova_fine_run {giorno}: {errore}")
+        return {"token": token, "errori": errori}
+    return {"token": token, "errori": errori, **metriche}
+
+
+def scrivi_casi(giorno: date, metriche: dict, casi: list[dict],
+                cartella: str = CARTELLA_CASI) -> str:
+    """Salva metriche e casi del giorno in JSON, con scrittura atomica e permessi 0600."""
+    os.makedirs(cartella, mode=0o700, exist_ok=True)
+    percorso = os.path.join(cartella, f"ottimo-casi-{giorno.isoformat()}.json")
+    temporaneo = f"{percorso}.{os.getpid()}.tmp"
+    contenuto = json.dumps({"giorno": giorno.isoformat(), "metriche": metriche, "casi": casi},
+                           ensure_ascii=False, indent=1)
+    descrittore = os.open(temporaneo, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(descrittore, "w", encoding="utf-8") as file_casi:
+            file_casi.write(contenuto)
+        os.replace(temporaneo, percorso)
+    except OSError:
+        try:
+            os.unlink(temporaneo)
+        except FileNotFoundError:
+            pass
+        raise
+    return percorso
 
 
 def misura_orfani(consulta) -> int:
@@ -184,7 +250,7 @@ def righe_metriche(giorno: date, perimetro: str, misure: dict[str, float], host:
                  "inviato": inviato}
     return [{CHIAVE_ROTTA: ROTTA_METRICHE, "ts": ts, "host": host, "servizio": SERVIZIO,
              "nome": f"ottimo.{nome}", "valore": float(valore),
-             "unita": "token" if nome == "token" else "conteggio",
+             "unita": "token" if nome.endswith("token") else "conteggio",
              "etichette": dict(etichette)}
             for nome, valore in misure.items()]
 
@@ -225,10 +291,11 @@ def _avvisa(messaggio: str) -> None:
     print(f"ottimo: {messaggio}", file=sys.stderr)
 
 
-def misure_giorno(consulta, percorso_ledger: str, giorno: date) -> dict[str, dict[str, float]]:
+def misure_giorno(consulta, percorso_ledger: str, giorno: date,
+                  completo: bool = False) -> dict[str, dict[str, float]]:
     """Misure dei due perimetri per un giorno; se uno fallisce l'altro prosegue."""
     risultato: dict[str, dict[str, float]] = {}
-    for nome, calcola in (("paperclip", lambda: misure_paperclip(consulta, giorno)),
+    for nome, calcola in (("paperclip", lambda: misure_paperclip(consulta, giorno, completo)),
                           ("claude-code", lambda: misure_claude_code(percorso_ledger, giorno))):
         try:
             risultato[nome] = calcola()
@@ -243,8 +310,12 @@ def esegui_fase(consulta, percorso_ledger: str, quanti: int, prova: bool, adesso
     host = socket.gethostname()
     inviato = ora_invio()  # uguale per tutte le righe di questo giro
     righe: list[dict] = []
+    ieri = giorni_completi(1, oggi)[0]
     for giorno in giorni_completi(quanti, oggi):
-        for perimetro, misure in misure_giorno(consulta, percorso_ledger, giorno).items():
+        # Haiku e HHEM solo per ieri e mai in prova (costo dentro il tetto del 2%).
+        completo = giorno == ieri and not prova
+        for perimetro, misure in misure_giorno(consulta, percorso_ledger, giorno,
+                                               completo=completo).items():
             righe.extend(righe_metriche(giorno, perimetro, misure, host, inviato))
     if adesso >= ts_metrica(oggi):
         try:
