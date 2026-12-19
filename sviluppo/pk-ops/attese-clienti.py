@@ -26,9 +26,23 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+def porta_pg_paperclip(default="54329"):
+    """Porta reale del Postgres embedded di Paperclip: riga 4 di postmaster.pid (cambia se 54329 e' occupata dal tunnel ssh)."""
+    try:
+        with open(os.path.expanduser("~/.paperclip/instances/default/db/postmaster.pid"), encoding="utf-8") as f:
+            p = int(f.read().splitlines()[3].strip())
+        if 1024 <= p <= 65535:
+            return str(p)
+    except (OSError, ValueError, IndexError):
+        pass
+    return default
+
+
 PSQL = "/opt/metasploit-framework/embedded/bin/psql"
 DB_ARGS = [
-    "-h", "127.0.0.1", "-p", "54329", "-U", "paperclip", "-d", "paperclip",
+    # KRE-25490: il Postgres embedded di Paperclip dal 18/12 04:33 ascolta su 54330;
+    # 54329 e' occupato dal tunnel ssh verso pk-n8n (::1) e rifiuta 127.0.0.1.
+    "-h", "127.0.0.1", "-p", porta_pg_paperclip(), "-U", "paperclip", "-d", "paperclip",
     "-tA", "-F", "\t", "-c",
 ]
 AMBIENTE_SQL_PATH = "/usr/bin:/bin"

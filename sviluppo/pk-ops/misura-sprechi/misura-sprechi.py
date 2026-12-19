@@ -19,7 +19,20 @@ import time
 from collections import defaultdict
 from datetime import datetime
 
-PSQL = ["/opt/metasploit-framework/embedded/bin/psql", "-h", "127.0.0.1", "-p", "54329",
+# KRE-25532: la porta si legge da PGPORT (default 54329); oggi Postgres ascolta su 54330.
+def porta_pg_paperclip(default="54329"):
+    """Porta reale del Postgres embedded di Paperclip: riga 4 di postmaster.pid (cambia se 54329 e' occupata dal tunnel ssh)."""
+    try:
+        with open(os.path.expanduser("~/.paperclip/instances/default/db/postmaster.pid"), encoding="utf-8") as f:
+            p = int(f.read().splitlines()[3].strip())
+        if 1024 <= p <= 65535:
+            return str(p)
+    except (OSError, ValueError, IndexError):
+        pass
+    return default
+
+
+PSQL = ["/opt/metasploit-framework/embedded/bin/psql", "-h", "127.0.0.1", "-p", os.environ.get("PGPORT") or porta_pg_paperclip(),
         "-U", "paperclip", "-d", "paperclip", "-q"]
 LEDGER = "/mnt/nvme2/projects/Progetti/token-ledger/ledger.db"
 DIR_MISURA = "/mnt/nvme2/projects/Progetti/PaperClip/sviluppo/pk-ops/misura-sprechi"

@@ -34,9 +34,21 @@ USAGE_USER_AGENT = "claude-code/2.1"
 PAPERCLIP_API = "http://127.0.0.1:3100"
 PAPERCLIP_TIMEOUT_S = 60
 
+def porta_pg_paperclip(default="54329"):
+    """Porta reale del Postgres embedded di Paperclip: riga 4 di postmaster.pid (cambia se 54329 e' occupata dal tunnel ssh)."""
+    try:
+        with open(os.path.expanduser("~/.paperclip/instances/default/db/postmaster.pid"), encoding="utf-8") as f:
+            p = int(f.read().splitlines()[3].strip())
+        if 1024 <= p <= 65535:
+            return str(p)
+    except (OSError, ValueError, IndexError):
+        pass
+    return default
+
+
 PSQL_BIN = "/opt/metasploit-framework/embedded/bin/psql"
 DB_HOST = "127.0.0.1"
-DB_PORT = os.environ.get("PGPORT", "54330")  # KRE-25492: Paperclip su 127.0.0.1:54330
+DB_PORT = os.environ.get("PGPORT") or porta_pg_paperclip()  # KRE-25492: porta letta da postmaster.pid
 DB_USER = "paperclip"
 DB_NAME = "paperclip"
 DB_TIMEOUT_S = 60
