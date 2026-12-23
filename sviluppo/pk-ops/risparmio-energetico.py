@@ -57,6 +57,10 @@ SQL_CANDIDATI = (
     "where adapter_type='claude_local' and status not in ('terminated','paused')"
 )
 SQL_TUTTI_AGENTI = "select id,name,status from agents"
+# Stati "fermi" da riprendere al risveglio (Eros 23/12: chi va in pausa durante il risparmio riparte al reset, da chiunque sia stato fermato).
+STATI_FERMI = ("paused", "pausing")
+VERIFICA_RITARDO_MINUTI = 20  # risveglio atteso entro 20 min dal reset: oltre = guasto, la verifica lo forza
+TIMER_RISPARMIO = "pk-risparmio-energetico.timer"
 SQL_URGENTI = (
     "select distinct assignee_agent_id from issues "
     "where priority='critical' and status in ('todo','in_progress') "
@@ -209,6 +213,7 @@ def stato_vuoto() -> dict:
         "ripresi_per_urgenza": [],
         "da_verificare": [],
         "uscito_at": None,
+        "gia_in_pausa": [],
     }
 
 
@@ -378,9 +383,11 @@ def concludi(
 
 def entra(
     percento: float, resets_at: datetime, candidati: list[str],
-    vitali: set[str], prova: bool,
+    vitali: set[str], prova: bool, agenti: dict | None = None,
 ) -> int:
-    """Mette in pausa i candidati non vitali e attiva lo stato."""
+    """Mette in pausa i candidati non vitali e attiva lo stato.
+
+    Salva chi era GIA' fermo prima: solo quelli restano fermi al risveglio."""
     da_pausare = [id_agente for id_agente in candidati if id_agente not in vitali]
     messi_in_pausa, errori = agisci_su_lista(da_pausare, "pause", prova)
     nuovo = {
@@ -390,6 +397,10 @@ def entra(
         "percento_ingresso": percento,
         "in_pausa_da_noi": messi_in_pausa,
         "ripresi_per_urgenza": [],
+        "gia_in_pausa": sorted(
+            id_agente for id_agente, dati in (agenti or {}).items()
+            if dati.get("status") in STATI_FERMI
+        ),
     }
     testo = testo_entrata(percento, len(messi_in_pausa), resets_at)
     return concludi(nuovo, testo, errori, prova)
@@ -409,10 +420,7 @@ def esci(
     percento: float, stato: dict, agenti: dict, prova: bool
 ) -> int:
     """Riprende gli agenti messi in pausa da noi e chiude il risparmio."""
-    da_riprendere = [
-        id_agente for id_agente in stato["in_pausa_da_noi"]
-        if agenti.get(id_agente, {}).get("status") == STATO_STATUS_PAUSED
-    ]
+    da_riprendere = da_riprendere_al_risveglio(stato, agenti)
     conferma_stop_vecchi(da_riprendere, prova)
     ripresi, errori = agisci_su_lista(da_riprendere, "resume", prova)
     falliti = [id_agente for id_agente in da_riprendere if id_agente not in ripresi]
@@ -428,6 +436,17 @@ def esci(
     return concludi(nuovo, testo_uscita(percento, len(ripresi)), errori, prova)
 
 
+def da_riprendere_al_risveglio(stato: dict, agenti: dict) -> list[str]:
+    """Tutti i fermi (paused/pausing), tranne chi era gia' fermo prima del risparmio."""
+    gia = set(stato.get("gia_in_pausa") or [])
+    nostri = set(stato.get("in_pausa_da_noi") or [])
+    return sorted(
+        id_agente for id_agente, dati in agenti.items()
+        if dati.get("status") in STATI_FERMI
+        and (id_agente in nostri or id_agente not in gia)
+    )
+
+
 def controlla_coda(stato: dict, agenti: dict, prova: bool) -> int:
     """Dopo l'uscita ritenta il resume di chi resta 'paused' oltre la soglia."""
     da_verificare = stato.get("da_verificare") or []
@@ -435,7 +454,7 @@ def controlla_coda(stato: dict, agenti: dict, prova: bool) -> int:
         return 0
     ancora_paused = [
         id_agente for id_agente in da_verificare
-        if agenti.get(id_agente, {}).get("status") == STATO_STATUS_PAUSED
+        if agenti.get(id_agente, {}).get("status") in STATI_FERMI
     ]
     if not ancora_paused:
         if prova:
@@ -512,7 +531,7 @@ def esegui_giro(prova: bool) -> int:
     ora = datetime.now(timezone.utc)
 
     if not stato["attivo"] and percento >= SOGLIA_PERCENT:
-        return entra(percento, resets_at, candidati, vitali, prova)
+        return entra(percento, resets_at, candidati, vitali, prova, agenti)
     if stato["attivo"] and limite_azzerato(stato, percento, resets_at, ora):
         return esci(percento, stato, agenti, prova)
     if stato["attivo"]:
@@ -520,6 +539,42 @@ def esegui_giro(prova: bool) -> int:
     if prova:
         print(f"[PROVA] sotto soglia ({percento:.2f}%): nessuna azione")
     return controlla_coda(stato, agenti, prova)
+
+
+def timer_attivo() -> bool:
+    """Vero se il timer systemd del risparmio e' acceso."""
+    esito = subprocess.run(["systemctl", "--user", "is-active", TIMER_RISPARMIO],
+                           capture_output=True, text=True, check=False)
+    return esito.stdout.strip() == "active"
+
+
+def verifica() -> int:
+    """Controllo esterno (n8n su pk-n8n): timer acceso, risveglio avvenuto, nessuno rimasto fermo.
+
+    Ripara da sola e stampa una riga JSON; exit 1 solo se resta un problema."""
+    riparazioni, problemi = [], []
+    if not timer_attivo():
+        subprocess.run(["systemctl", "--user", "start", TIMER_RISPARMIO], check=False)
+        (riparazioni if timer_attivo() else problemi).append("timer_spento")
+    stato = carica_stato()
+    if stato["attivo"] and stato.get("resets_at"):
+        scadenza = datetime.fromisoformat(stato["resets_at"]) + timedelta(minutes=VERIFICA_RITARDO_MINUTI)
+        if datetime.now(timezone.utc) > scadenza:
+            esito = esegui_giro(False)
+            stato = carica_stato()
+            (problemi if stato["attivo"] or esito else riparazioni).append("risveglio_in_ritardo")
+    if not stato["attivo"]:
+        rimasti = [i for i in (stato.get("da_verificare") or [])
+                   if carica_agenti().get(i, {}).get("status") in STATI_FERMI]
+        if rimasti:
+            conferma_stop_vecchi(rimasti, False)
+            ripresi, _ = agisci_su_lista(rimasti, "resume", False)
+            riparazioni += [f"ripreso:{i}" for i in ripresi]
+            problemi += [f"ancora_fermo:{i}" for i in rimasti if i not in ripresi]
+    esito = {"ok": not problemi, "attivo": stato["attivo"], "riparazioni": riparazioni, "problemi": problemi}
+    registra_evento("verifica", esito)
+    print(json.dumps(esito, ensure_ascii=False))
+    return 1 if problemi else 0
 
 
 def mostra_stato() -> int:
@@ -541,6 +596,8 @@ def analizza_argomenti(argomenti: list[str] | None) -> argparse.Namespace:
                         help="simula: nessuna pausa/ripresa, nessun Telegram, nessun stato")
     parser.add_argument("--stato", action="store_true",
                         help="stampa stato.json e percentuale attuale")
+    parser.add_argument("--verifica", action="store_true",
+                        help="controllo esterno (n8n): timer, risveglio, agenti rimasti fermi; ripara")
     return parser.parse_args(argomenti)
 
 
@@ -550,6 +607,8 @@ def main(argomenti: list[str] | None = None) -> int:
     try:
         if args.stato:
             return mostra_stato()
+        if args.verifica:
+            return verifica()
         return esegui_giro(args.prova)
     except Exception as errore:  # errore generico: nessuno stato modificato prima
         print(f"errore: {type(errore).__name__}: {errore}", file=sys.stderr)
