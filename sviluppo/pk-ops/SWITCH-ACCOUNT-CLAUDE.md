@@ -3,6 +3,11 @@
 > Quando Eros chiede «passa gli agenti sull'account X»: segui SOLO questa pagina. Niente ricerche.
 > Script: `sviluppo/pk-ops/switch-account-claude.py` (senza `--esegui` = prova a secco, non tocca nulla).
 
+## Da telefono o browser: form n8n (Eros 23/12/2026)
+
+Form solo da tailnet: `https://pk-n8n.tail78d233.ts.net/form/pk-switch-account-claude` (workflow n8n `CE4vVuUTeCLcqEX3`, parte SOLO quando Eros lo invia).
+Menu chiuso: stato · kinesiologiapetrelli · erosdegrande · erosdegrande2022 → `cron_leobox account-claude-<nome>` (`automazioni-n8n/leobox/leobox_richieste.py`) → `passa <email> --esegui --attendi 8`. Esito su Telegram, topic 8564. Account senza token in cassaforte = «STOP … serve un login»: poi `login` qui sotto.
+
 ## Procedura (3 comandi)
 
 ```sh
